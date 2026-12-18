@@ -1,0 +1,12 @@
+data/
+*.csv
+!sample/*.csv
+mlruns/
+reports/
+.env
+__pycache__/
+.venv/
+BUILD_BRIEF.md
+TODO.md
+LEARNING_NOTES.md
+RESUME_BULLETS.md
