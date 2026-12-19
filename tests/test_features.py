@@ -6,11 +6,13 @@ from src.features import (
     ITEM_FEATURE_COLUMNS,
     PARTY_FEATURE_COLUMNS,
     PRODUCT_FEATURE_COLUMNS,
+    STAGE2_FEATURE_COLUMNS,
     TIME_FEATURE_COLUMNS,
     build_label,
     item_features,
     party_features,
     product_features,
+    stage2_features,
     time_features,
 )
 from src.geo import DISTANCE_FEATURE_COLUMNS
@@ -385,3 +387,40 @@ def test_every_stage1_feature_is_produced():
     )
     missing = [name for name in STAGE1_FEATURES if name not in produced]
     assert missing == []
+
+
+def _stage2_orders_frame():
+    df = pd.DataFrame(
+        [
+            ["o1", "2018-01-01 10:00:00", "2018-01-03 09:00:00", "2018-01-01 11:30:00"],
+            ["o2", "2018-01-01 10:00:00", None, None],
+        ],
+        columns=[
+            "order_id",
+            "order_purchase_timestamp",
+            "order_delivered_carrier_date",
+            "order_approved_at",
+        ],
+    )
+    df["order_purchase_timestamp"] = pd.to_datetime(df["order_purchase_timestamp"])
+    df["order_delivered_carrier_date"] = pd.to_datetime(
+        df["order_delivered_carrier_date"]
+    )
+    df["order_approved_at"] = pd.to_datetime(df["order_approved_at"])
+    return df
+
+
+def test_stage2_features_known_values():
+    result = stage2_features(_stage2_orders_frame()).set_index("order_id")
+
+    assert list(result.columns) == ["carrier_days", "approve_hours"]
+    # 2018-01-01 10:00 -> 2018-01-03 09:00 = 47 hours = 1.958333 days
+    assert result.loc["o1", "carrier_days"] == pytest.approx(47 / 24, abs=1e-6)
+    assert result.loc["o1", "approve_hours"] == pytest.approx(1.5, abs=1e-6)
+
+
+def test_stage2_features_missing_dates_are_empty():
+    result = stage2_features(_stage2_orders_frame()).set_index("order_id")
+
+    assert pd.isna(result.loc["o2", "carrier_days"])
+    assert pd.isna(result.loc["o2", "approve_hours"])

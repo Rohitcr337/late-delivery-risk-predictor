@@ -30,8 +30,10 @@ TIME_FEATURE_COLUMNS = [
     "purchase_hour",
     "ship_limit_days",
 ]
+STAGE2_FEATURE_COLUMNS = ["order_id", "carrier_days", "approve_hours"]
 
 _SECONDS_PER_DAY = 86400.0
+_SECONDS_PER_HOUR = 3600.0
 
 
 def build_label(orders):
@@ -189,3 +191,29 @@ def time_features(orders, order_items):
     ).dt.total_seconds() / _SECONDS_PER_DAY
 
     return out[TIME_FEATURE_COLUMNS]
+
+
+def stage2_features(orders):
+    """Order-level Stage 2 features, one row per order_id.
+
+    Returns order_id, carrier_days (the carrier handoff time minus the
+    purchase timestamp, in days) and approve_hours (the approval time minus
+    the purchase timestamp, in hours). Each value is empty when its source
+    date is missing.
+    """
+    out = orders[
+        [
+            "order_id",
+            "order_purchase_timestamp",
+            "order_delivered_carrier_date",
+            "order_approved_at",
+        ]
+    ].copy()
+    out["carrier_days"] = (
+        out["order_delivered_carrier_date"] - out["order_purchase_timestamp"]
+    ).dt.total_seconds() / _SECONDS_PER_DAY
+    out["approve_hours"] = (
+        out["order_approved_at"] - out["order_purchase_timestamp"]
+    ).dt.total_seconds() / _SECONDS_PER_HOUR
+
+    return out[STAGE2_FEATURE_COLUMNS]
