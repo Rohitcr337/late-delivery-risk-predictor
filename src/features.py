@@ -199,7 +199,8 @@ def stage2_features(orders):
     Returns order_id, carrier_days (the carrier handoff time minus the
     purchase timestamp, in days) and approve_hours (the approval time minus
     the purchase timestamp, in hours). Each value is empty when its source
-    date is missing.
+    date is missing, and also when it is negative (a handoff or approval
+    before the purchase is impossible); an exact zero is kept.
     """
     out = orders[
         [
@@ -209,11 +210,13 @@ def stage2_features(orders):
             "order_approved_at",
         ]
     ].copy()
-    out["carrier_days"] = (
+    carrier = (
         out["order_delivered_carrier_date"] - out["order_purchase_timestamp"]
     ).dt.total_seconds() / _SECONDS_PER_DAY
-    out["approve_hours"] = (
+    approve = (
         out["order_approved_at"] - out["order_purchase_timestamp"]
     ).dt.total_seconds() / _SECONDS_PER_HOUR
+    out["carrier_days"] = carrier.where(carrier >= 0)
+    out["approve_hours"] = approve.where(approve >= 0)
 
     return out[STAGE2_FEATURE_COLUMNS]

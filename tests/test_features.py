@@ -410,6 +410,28 @@ def _stage2_orders_frame():
     return df
 
 
+def _stage2_signs_frame():
+    df = pd.DataFrame(
+        [
+            ["pos", "2018-01-01 10:00:00", "2018-01-02 10:00:00", "2018-01-01 12:00:00"],
+            ["zero", "2018-01-01 10:00:00", "2018-01-01 10:00:00", "2018-01-01 10:00:00"],
+            ["neg", "2018-01-01 10:00:00", "2018-01-01 09:00:00", "2018-01-01 08:00:00"],
+        ],
+        columns=[
+            "order_id",
+            "order_purchase_timestamp",
+            "order_delivered_carrier_date",
+            "order_approved_at",
+        ],
+    )
+    df["order_purchase_timestamp"] = pd.to_datetime(df["order_purchase_timestamp"])
+    df["order_delivered_carrier_date"] = pd.to_datetime(
+        df["order_delivered_carrier_date"]
+    )
+    df["order_approved_at"] = pd.to_datetime(df["order_approved_at"])
+    return df
+
+
 def test_stage2_features_known_values():
     result = stage2_features(_stage2_orders_frame()).set_index("order_id")
 
@@ -424,3 +446,17 @@ def test_stage2_features_missing_dates_are_empty():
 
     assert pd.isna(result.loc["o2", "carrier_days"])
     assert pd.isna(result.loc["o2", "approve_hours"])
+
+
+def test_stage2_features_negative_becomes_empty():
+    result = stage2_features(_stage2_signs_frame()).set_index("order_id")
+
+    # positive values are kept
+    assert result.loc["pos", "carrier_days"] == pytest.approx(1.0, abs=1e-6)
+    assert result.loc["pos", "approve_hours"] == pytest.approx(2.0, abs=1e-6)
+    # an exact zero is kept
+    assert result.loc["zero", "carrier_days"] == 0.0
+    assert result.loc["zero", "approve_hours"] == 0.0
+    # negative (impossible) values become empty
+    assert pd.isna(result.loc["neg", "carrier_days"])
+    assert pd.isna(result.loc["neg", "approve_hours"])
