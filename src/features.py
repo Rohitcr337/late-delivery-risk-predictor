@@ -83,3 +83,48 @@ def product_features(order_items, products, translation):
         .merge(first[["order_id", "category"]], on="order_id", how="left")
         .loc[:, ["order_id", "total_weight_g", "total_volume_cm3", "category", "mean_photos"]]
     )
+
+
+def party_features(orders, order_items, customers, sellers, payments):
+    """Order-level customer/seller/payment attributes, one row per order_id.
+
+    Returns order_id, customer_state, seller_state, payment_type, installments.
+    seller_state comes from the first item (lowest order_item_id),
+    payment_type from the first payment (lowest payment_sequential),
+    installments is the maximum. Orders without payments get empty
+    payment_type and installments.
+    """
+    out = orders[["order_id", "customer_id"]].merge(
+        customers[["customer_id", "customer_state"]].drop_duplicates("customer_id"),
+        on="customer_id",
+        how="left",
+    )
+
+    first_items = (
+        order_items.sort_values(["order_id", "order_item_id"])
+        .merge(
+            sellers[["seller_id", "seller_state"]].drop_duplicates("seller_id"),
+            on="seller_id",
+            how="left",
+        )
+        .drop_duplicates("order_id")[["order_id", "seller_state"]]
+    )
+    out = out.merge(first_items, on="order_id", how="left")
+
+    payments_sorted = payments.sort_values(["order_id", "payment_sequential"])
+    first_payments = payments_sorted.drop_duplicates("order_id")[
+        ["order_id", "payment_type"]
+    ]
+    installments = (
+        payments_sorted.groupby("order_id")["payment_installments"]
+        .max()
+        .rename("installments")
+        .reset_index()
+    )
+    out = out.merge(first_payments, on="order_id", how="left").merge(
+        installments, on="order_id", how="left"
+    )
+
+    return out[
+        ["order_id", "customer_state", "seller_state", "payment_type", "installments"]
+    ]

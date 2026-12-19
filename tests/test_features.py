@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from src.features import build_label, item_features, product_features
+from src.features import build_label, item_features, party_features, product_features
 
 COLUMNS = [
     "order_id",
@@ -206,3 +206,95 @@ def test_product_features_category_fallbacks():
     assert result.loc["d", "category"] == "category C english"
     # category exists but has no English translation -> keep original name
     assert result.loc["e", "category"] == "cat_b_no_translation"
+
+
+def test_party_features_first_item_and_payment():
+    orders = pd.DataFrame(
+        [
+            ["o1", "c1"],
+            ["o2", "c2"],
+            ["o3", "c3"],
+        ],
+        columns=["order_id", "customer_id"],
+    )
+    customers = pd.DataFrame(
+        [["c1", "SP"], ["c2", "RJ"], ["c3", "MG"]],
+        columns=["customer_id", "customer_state"],
+    )
+    sellers = pd.DataFrame(
+        [["s1", "SP"], ["s2", "RJ"]],
+        columns=["seller_id", "seller_state"],
+    )
+    # o1 rows shuffled: item_id 2 (seller s2) appears before item_id 1 (seller s1)
+    order_items = _items_frame(
+        [
+            ["o1", 2, "p2", "s2", "2018-01-01", 1.0, 1.0],
+            ["o1", 1, "p1", "s1", "2018-01-01", 1.0, 1.0],
+            ["o2", 1, "p1", "s2", "2018-01-01", 1.0, 1.0],
+        ]
+    )
+    payments = pd.DataFrame(
+        [
+            ["o1", 2, "credit_card", 3, 100.0],
+            ["o1", 1, "boleto", 1, 50.0],
+            ["o2", 1, "voucher", 2, 20.0],
+        ],
+        columns=[
+            "order_id",
+            "payment_sequential",
+            "payment_type",
+            "payment_installments",
+            "payment_value",
+        ],
+    )
+
+    result = party_features(orders, order_items, customers, sellers, payments).set_index(
+        "order_id"
+    )
+
+    # customer_state from orders.customer_id
+    assert result.loc["o1", "customer_state"] == "SP"
+    assert result.loc["o2", "customer_state"] == "RJ"
+    # seller_state from the first item (lowest order_item_id -> s1 -> SP)
+    assert result.loc["o1", "seller_state"] == "SP"
+    assert result.loc["o2", "seller_state"] == "RJ"
+    # payment_type from the first payment (lowest payment_sequential -> boleto)
+    assert result.loc["o1", "payment_type"] == "boleto"
+    assert result.loc["o2", "payment_type"] == "voucher"
+    # installments is the maximum
+    assert result.loc["o1", "installments"] == 3
+    assert result.loc["o2", "installments"] == 2
+
+
+def test_party_features_order_without_payment_or_items():
+    orders = pd.DataFrame(
+        [["o1", "c1"], ["o2", "c2"]], columns=["order_id", "customer_id"]
+    )
+    customers = pd.DataFrame(
+        [["c1", "SP"], ["c2", "RJ"]], columns=["customer_id", "customer_state"]
+    )
+    sellers = pd.DataFrame(
+        [["s1", "SP"]], columns=["seller_id", "seller_state"]
+    )
+    order_items = _items_frame(
+        [["o1", 1, "p1", "s1", "2018-01-01", 1.0, 1.0]]
+    )
+    payments = pd.DataFrame(
+        [["o1", 1, "credit_card", 1, 10.0]],
+        columns=[
+            "order_id",
+            "payment_sequential",
+            "payment_type",
+            "payment_installments",
+            "payment_value",
+        ],
+    )
+
+    result = party_features(orders, order_items, customers, sellers, payments).set_index(
+        "order_id"
+    )
+
+    assert pd.isna(result.loc["o2", "payment_type"])
+    assert pd.isna(result.loc["o2", "installments"])
+    assert pd.isna(result.loc["o2", "seller_state"])
+    assert result.loc["o2", "customer_state"] == "RJ"
