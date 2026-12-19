@@ -1,5 +1,38 @@
 import pandas as pd
 
+# Output columns of each feature function, in order.
+ITEM_FEATURE_COLUMNS = [
+    "order_id",
+    "n_items",
+    "n_sellers",
+    "total_price",
+    "total_freight",
+]
+PRODUCT_FEATURE_COLUMNS = [
+    "order_id",
+    "total_weight_g",
+    "total_volume_cm3",
+    "category",
+    "mean_photos",
+]
+PARTY_FEATURE_COLUMNS = [
+    "order_id",
+    "customer_state",
+    "seller_state",
+    "payment_type",
+    "installments",
+]
+TIME_FEATURE_COLUMNS = [
+    "order_id",
+    "est_days",
+    "purchase_month",
+    "purchase_weekday",
+    "purchase_hour",
+    "ship_limit_days",
+]
+
+_SECONDS_PER_DAY = 86400.0
+
 
 def build_label(orders):
     """Return a new frame with delivered orders labelled as late or not.
@@ -128,3 +161,31 @@ def party_features(orders, order_items, customers, sellers, payments):
     return out[
         ["order_id", "customer_state", "seller_state", "payment_type", "installments"]
     ]
+
+
+def time_features(orders, order_items):
+    """Order-level Stage 1 time features, one row per order_id.
+
+    Returns order_id, est_days, purchase_month, purchase_weekday,
+    purchase_hour and ship_limit_days. est_days is the estimated delivery
+    date minus the purchase timestamp, in days. ship_limit_days is the
+    latest shipping_limit_date among the order's items minus the purchase
+    time, in days; it is empty for orders with no items.
+    """
+    out = orders[
+        ["order_id", "order_purchase_timestamp", "order_estimated_delivery_date"]
+    ].copy()
+    out["est_days"] = (
+        out["order_estimated_delivery_date"] - out["order_purchase_timestamp"]
+    ).dt.total_seconds() / _SECONDS_PER_DAY
+    out["purchase_month"] = out["order_purchase_timestamp"].dt.month
+    out["purchase_weekday"] = out["order_purchase_timestamp"].dt.day_of_week
+    out["purchase_hour"] = out["order_purchase_timestamp"].dt.hour
+
+    latest_limit = order_items.groupby("order_id")["shipping_limit_date"].max()
+    out = out.merge(latest_limit, on="order_id", how="left")
+    out["ship_limit_days"] = (
+        out["shipping_limit_date"] - out["order_purchase_timestamp"]
+    ).dt.total_seconds() / _SECONDS_PER_DAY
+
+    return out[TIME_FEATURE_COLUMNS]

@@ -1,7 +1,19 @@
 import pandas as pd
 import pytest
 
-from src.features import build_label, item_features, party_features, product_features
+from src.config import STAGE1_FEATURES
+from src.features import (
+    ITEM_FEATURE_COLUMNS,
+    PARTY_FEATURE_COLUMNS,
+    PRODUCT_FEATURE_COLUMNS,
+    TIME_FEATURE_COLUMNS,
+    build_label,
+    item_features,
+    party_features,
+    product_features,
+    time_features,
+)
+from src.geo import DISTANCE_FEATURE_COLUMNS
 
 COLUMNS = [
     "order_id",
@@ -298,3 +310,78 @@ def test_party_features_order_without_payment_or_items():
     assert pd.isna(result.loc["o2", "installments"])
     assert pd.isna(result.loc["o2", "seller_state"])
     assert result.loc["o2", "customer_state"] == "RJ"
+
+
+def _time_orders_frame():
+    df = pd.DataFrame(
+        [
+            ["o1", "2018-03-05 14:30:00", "2018-03-28 00:00:00"],
+            ["o2", "2018-04-01 09:00:00", "2018-04-11 00:00:00"],
+        ],
+        columns=["order_id", "order_purchase_timestamp", "order_estimated_delivery_date"],
+    )
+    df["order_purchase_timestamp"] = pd.to_datetime(df["order_purchase_timestamp"])
+    df["order_estimated_delivery_date"] = pd.to_datetime(
+        df["order_estimated_delivery_date"]
+    )
+    return df
+
+
+def _time_items_frame():
+    df = pd.DataFrame(
+        [
+            ["o1", "2018-03-08 10:00:00"],
+            ["o1", "2018-03-09 10:00:00"],
+        ],
+        columns=["order_id", "shipping_limit_date"],
+    )
+    df["shipping_limit_date"] = pd.to_datetime(df["shipping_limit_date"])
+    return df
+
+
+def test_time_features_known_values():
+    result = time_features(_time_orders_frame(), _time_items_frame()).set_index("order_id")
+
+    assert result.loc["o1", "est_days"] == pytest.approx(22.3958333, abs=1e-4)
+    assert result.loc["o1", "purchase_month"] == 3
+    assert result.loc["o1", "purchase_weekday"] == 0  # Monday
+    assert result.loc["o1", "purchase_hour"] == 14
+    # latest shipping_limit_date among the items (2018-03-09 10:00)
+    assert result.loc["o1", "ship_limit_days"] == pytest.approx(3.8125, abs=1e-4)
+
+    assert result.loc["o2", "purchase_month"] == 4
+    assert result.loc["o2", "purchase_weekday"] == 6  # Sunday
+    assert result.loc["o2", "purchase_hour"] == 9
+
+
+def test_time_features_order_without_items():
+    result = time_features(_time_orders_frame(), _time_items_frame()).set_index("order_id")
+
+    # no items -> empty ship_limit_days but est_days is still there
+    assert pd.isna(result.loc["o2", "ship_limit_days"])
+    assert result.loc["o2", "est_days"] == pytest.approx(9.625, abs=1e-4)
+
+
+def test_time_features_columns_and_input_unchanged():
+    orders = _time_orders_frame()
+    order_items = _time_items_frame()
+    orders_before = orders.copy(deep=True)
+    items_before = order_items.copy(deep=True)
+
+    result = time_features(orders, order_items)
+
+    assert list(result.columns) == TIME_FEATURE_COLUMNS
+    pd.testing.assert_frame_equal(orders, orders_before)
+    pd.testing.assert_frame_equal(order_items, items_before)
+
+
+def test_every_stage1_feature_is_produced():
+    produced = set(
+        ITEM_FEATURE_COLUMNS
+        + PRODUCT_FEATURE_COLUMNS
+        + PARTY_FEATURE_COLUMNS
+        + TIME_FEATURE_COLUMNS
+        + DISTANCE_FEATURE_COLUMNS
+    )
+    missing = [name for name in STAGE1_FEATURES if name not in produced]
+    assert missing == []
