@@ -29,3 +29,44 @@ DATE_COLUMNS = {
     "order_items": ["shipping_limit_date"],
     "order_reviews": ["review_creation_date", "review_answer_timestamp"],
 }
+
+# Centroid lookups built from the geolocation, customers and sellers tables.
+CITY_CENTROIDS_PATH = PROCESSED_DIR / "city_centroids.json"
+STATE_CENTROIDS_PATH = PROCESSED_DIR / "state_centroids.json"
+KEEP_TOP_CUSTOMER_CITIES = 500
+
+# Brazil bounding box; geolocation points outside it are dropped.
+BRAZIL_LAT_MIN = -34.0
+BRAZIL_LAT_MAX = 6.0
+BRAZIL_LON_MIN = -74.0
+BRAZIL_LON_MAX = -34.0
+
+# Stage 1 inputs, in the order the models expect them.
+STAGE1_FEATURES = [
+    "est_days",
+    "n_items",
+    "n_sellers",
+    "total_price",
+    "total_freight",
+    "total_weight_g",
+    "total_volume_cm3",
+    "category",
+    "mean_photos",
+    "seller_state",
+    "customer_state",
+    "dist_km",
+    "same_city",
+    "same_state",
+    "payment_type",
+    "installments",
+    "purchase_month",
+    "purchase_weekday",
+    "purchase_hour",
+    "ship_limit_days",
+]
+
+# Stage 2 inputs add the carrier handoff and approval delays to Stage 1.
+STAGE2_FEATURES = STAGE1_FEATURES + ["carrier_days", "approve_hours"]
+
+# Saved order-level feature table (label, purchase time and every input).
+FEATURES_PATH = PROCESSED_DIR / "features.csv"
