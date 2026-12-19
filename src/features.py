@@ -19,3 +19,20 @@ def build_label(orders):
         > out["order_estimated_delivery_date"].dt.normalize()
     ).astype(int)
     return out
+
+
+def item_features(order_items):
+    """Aggregate order_items to one row per order_id.
+
+    Returns order_id, n_items, n_sellers, total_price, total_freight.
+    """
+    return (
+        order_items.groupby("order_id")
+        .agg(
+            n_items=("order_id", "size"),
+            n_sellers=("seller_id", "nunique"),
+            total_price=("price", "sum"),
+            total_freight=("freight_value", "sum"),
+        )
+        .reset_index()
+    )
