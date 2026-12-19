@@ -1,6 +1,7 @@
 import pandas as pd
+import pytest
 
-from src.features import build_label, item_features
+from src.features import build_label, item_features, product_features
 
 COLUMNS = [
     "order_id",
@@ -120,3 +121,88 @@ def test_item_features_does_not_modify_input():
     before = df.copy(deep=True)
     item_features(df)
     pd.testing.assert_frame_equal(df, before)
+
+
+PRODUCTS_COLS = [
+    "product_id",
+    "product_category_name",
+    "product_photos_qty",
+    "product_weight_g",
+    "product_length_cm",
+    "product_height_cm",
+    "product_width_cm",
+]
+
+
+def _products_frame():
+    return pd.DataFrame(
+        [
+            ["p1", "cat_a", 2, 100.0, 1.0, 2.0, 3.0],
+            ["p2", "cat_b_no_translation", 4, 200.0, 2.0, 3.0, 4.0],
+            ["p3", "cat_a", 1, None, 1.0, 1.0, 1.0],
+            ["p4", None, 3, 50.0, 1.0, 1.0, 1.0],
+            ["p5", "cat_c", 5, 10.0, None, 1.0, 1.0],
+            ["p6", "cat_b_no_translation", 1, 1.0, 1.0, 1.0, 1.0],
+        ],
+        columns=PRODUCTS_COLS,
+    )
+
+
+def _translation_frame():
+    return pd.DataFrame(
+        [
+            ["cat_a", "category A english"],
+            ["cat_c", "category C english"],
+        ],
+        columns=["product_category_name", "product_category_name_english"],
+    )
+
+
+def _product_items_frame():
+    # rows deliberately shuffled: order a has item_id 2 before item_id 1
+    return _items_frame(
+        [
+            ["a", 2, "p2", "s1", "2018-01-01", 1.0, 1.0],
+            ["a", 1, "p1", "s1", "2018-01-01", 1.0, 1.0],
+            ["b", 1, "p3", "s1", "2018-01-01", 1.0, 1.0],
+            ["c", 1, "p4", "s1", "2018-01-01", 1.0, 1.0],
+            ["d", 1, "p5", "s1", "2018-01-01", 1.0, 1.0],
+            ["e", 1, "p6", "s1", "2018-01-01", 1.0, 1.0],
+        ]
+    )
+
+
+def test_product_features_values():
+    result = product_features(
+        _product_items_frame(), _products_frame(), _translation_frame()
+    ).set_index("order_id")
+
+    # first item is the lowest order_item_id (p1), not the first row (p2)
+    assert result.loc["a", "category"] == "category A english"
+    assert result.loc["a", "total_weight_g"] == 300.0
+    assert result.loc["a", "total_volume_cm3"] == pytest.approx(30.0)
+    assert result.loc["a", "mean_photos"] == pytest.approx(3.0)
+
+
+def test_product_features_missing_weight_and_volume():
+    result = product_features(
+        _product_items_frame(), _products_frame(), _translation_frame()
+    ).set_index("order_id")
+
+    # order b: one item has no weight -> empty total weight, volume still sums
+    assert pd.isna(result.loc["b", "total_weight_g"])
+    assert result.loc["b", "total_volume_cm3"] == pytest.approx(1.0)
+    # order d: missing dimensions -> empty total volume, weight still sums
+    assert pd.isna(result.loc["d", "total_volume_cm3"])
+    assert result.loc["d", "total_weight_g"] == 10.0
+
+
+def test_product_features_category_fallbacks():
+    result = product_features(
+        _product_items_frame(), _products_frame(), _translation_frame()
+    ).set_index("order_id")
+
+    assert result.loc["c", "category"] == "unknown"  # missing category
+    assert result.loc["d", "category"] == "category C english"
+    # category exists but has no English translation -> keep original name
+    assert result.loc["e", "category"] == "cat_b_no_translation"

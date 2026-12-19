@@ -36,3 +36,50 @@ def item_features(order_items):
         )
         .reset_index()
     )
+
+
+def _total_or_nan(series):
+    """Sum a group, or NaN if any value in the group is missing."""
+    return series.sum() if series.notna().all() else float("nan")
+
+
+def product_features(order_items, products, translation):
+    """Aggregate product/item attributes to one row per order_id.
+
+    Returns order_id, total_weight_g, total_volume_cm3, category, mean_photos.
+    total_weight_g and total_volume_cm3 are NaN when any item lacks the
+    needed value. category is the English name of the first item
+    (lowest order_item_id); missing categories become "unknown" and
+    categories without a translation keep their original name.
+    """
+    items = (
+        order_items.merge(products, on="product_id", how="left")
+        .merge(translation, on="product_category_name", how="left")
+        .assign(
+            item_volume=lambda d: d["product_length_cm"]
+            * d["product_height_cm"]
+            * d["product_width_cm"]
+        )
+        .sort_values(["order_id", "order_item_id"])
+    )
+
+    first = items.drop_duplicates("order_id")[
+        ["order_id", "product_category_name", "product_category_name_english"]
+    ].copy()
+    first["category"] = (
+        first["product_category_name_english"]
+        .fillna(first["product_category_name"])
+        .fillna("unknown")
+    )
+
+    totals = items.groupby("order_id").agg(
+        total_weight_g=("product_weight_g", _total_or_nan),
+        total_volume_cm3=("item_volume", _total_or_nan),
+        mean_photos=("product_photos_qty", "mean"),
+    )
+
+    return (
+        totals.reset_index()
+        .merge(first[["order_id", "category"]], on="order_id", how="left")
+        .loc[:, ["order_id", "total_weight_g", "total_volume_cm3", "category", "mean_photos"]]
+    )
