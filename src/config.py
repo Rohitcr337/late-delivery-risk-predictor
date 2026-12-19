@@ -68,5 +68,17 @@ STAGE1_FEATURES = [
 # Stage 2 inputs add the carrier handoff and approval delays to Stage 1.
 STAGE2_FEATURES = STAGE1_FEATURES + ["carrier_days", "approve_hours"]
 
+# Columns that must never be model inputs: the delivered date and every
+# order_reviews field (they are known only after delivery).
+FORBIDDEN_FEATURES = [
+    "order_delivered_customer_date",
+    "review_id",
+    "review_score",
+    "review_comment_title",
+    "review_comment_message",
+    "review_creation_date",
+    "review_answer_timestamp",
+]
+
 # Saved order-level feature table (label, purchase time and every input).
 FEATURES_PATH = PROCESSED_DIR / "features.csv"
