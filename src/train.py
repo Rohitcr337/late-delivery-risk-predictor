@@ -1,13 +1,35 @@
-"""MLflow logging helpers (local tracking only, never a remote server)."""
+"""Model pipelines, fitting, MLflow logging and the training CLI.
 
+Local MLflow tracking only, never a remote server. The test part of the
+time split is never used here: ``load_train_valid`` returns only the train
+and validation parts.
+"""
+
+import argparse
 import json
 import tempfile
 from pathlib import Path
 
 import mlflow
 from mlflow import MlflowClient
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from src.config import EXPERIMENT_NAME, MLFLOW_DIR
+from src.build_table import load_table
+from src.config import (
+    CATEGORICAL_FEATURES,
+    EXPERIMENT_NAME,
+    FEATURES_PATH,
+    MLFLOW_DIR,
+    RANDOM_STATE,
+    STAGE1_FEATURES,
+    STAGE2_FEATURES,
+)
+from src.metrics import evaluate
+from src.split import time_split
 
 
 def _tracking_uri(tracking_dir):
@@ -62,3 +84,136 @@ def log_run(name, params, metrics, features, tracking_dir=MLFLOW_DIR):
             features_path.write_text(json.dumps(list(features)), encoding="utf-8")
             mlflow.log_artifact(str(features_path))
         return run.info.run_id
+
+
+# --- feature lists and data loading ---------------------------------------
+
+
+def _features_for_stage(stage):
+    """Return the feature list for a stage: 1 -> Stage 1, 2 -> Stage 2."""
+    return STAGE2_FEATURES if stage == 2 else STAGE1_FEATURES
+
+
+def load_train_valid(path=FEATURES_PATH):
+    """Load the feature table and return ``(train, valid)`` only.
+
+    The newest test part from ``time_split`` is discarded here and is never
+    used for fitting, scoring, early stopping or printing.
+    """
+    table = load_table(path)
+    train, valid, _test = time_split(table)
+    return train, valid
+
+
+def _split_columns(features):
+    """Split a feature list into (numeric, categorical), keeping order."""
+    categorical = [f for f in features if f in CATEGORICAL_FEATURES]
+    numeric = [f for f in features if f not in CATEGORICAL_FEATURES]
+    return numeric, categorical
+
+
+# --- pipelines -------------------------------------------------------------
+
+
+def build_logreg_pipeline(features):
+    """Logistic-regression pipeline (Stage 1 or 2).
+
+    Numeric columns get median imputation with missing-value indicators and
+    standard scaling; categorical columns get a constant "missing" fill and
+    one-hot encoding that ignores unseen categories at prediction time.
+    """
+    numeric, categorical = _split_columns(features)
+
+    numeric_steps = Pipeline(
+        [
+            ("impute", SimpleImputer(strategy="median", add_indicator=True)),
+            ("scale", StandardScaler()),
+        ]
+    )
+    categorical_steps = Pipeline(
+        [
+            ("fill", SimpleImputer(strategy="constant", fill_value="missing")),
+            ("onehot", OneHotEncoder(handle_unknown="ignore")),
+        ]
+    )
+    preprocess = ColumnTransformer(
+        [
+            ("numeric", numeric_steps, numeric),
+            ("categorical", categorical_steps, categorical),
+        ]
+    )
+    model = LogisticRegression(
+        class_weight="balanced", max_iter=1000, random_state=RANDOM_STATE
+    )
+    return Pipeline([("preprocess", preprocess), ("model", model)])
+
+
+# --- fitting and the CLI ---------------------------------------------------
+
+
+def fit_and_evaluate(model, train, valid, features):
+    """Fit on train, score valid, return ``(fitted model, metrics dict)``."""
+    model.fit(train[features], train["late"])
+    scores = model.predict_proba(valid[features])[:, 1]
+    return model, evaluate(valid["late"], scores)
+
+
+_LOGREG_SETTINGS = {
+    "class_weight": "balanced",
+    "max_iter": 1000,
+    "random_state": RANDOM_STATE,
+}
+
+
+def _run_params(model_name, stage, features, n_train, n_valid):
+    settings = _LOGREG_SETTINGS
+    return {
+        "model": model_name,
+        "stage": stage,
+        "n_features": len(features),
+        "n_train": n_train,
+        "n_valid": n_valid,
+        **settings,
+    }
+
+
+def _build_pipeline(model_name, features):
+    if model_name == "logreg":
+        return build_logreg_pipeline(features)
+    raise ValueError(f"unknown model: {model_name!r}")
+
+
+def train_model(model_name, stage, path=FEATURES_PATH, tracking_dir=MLFLOW_DIR):
+    """Train one model/stage on train+valid and log a run. Returns
+    ``(run_name, run_id, metrics)``."""
+    features = _features_for_stage(stage)
+    train, valid = load_train_valid(path)
+    model = _build_pipeline(model_name, features)
+    model, metrics = fit_and_evaluate(model, train, valid, features)
+
+    run_name = f"{model_name}_stage{stage}"
+    params = _run_params(model_name, stage, features, len(train), len(valid))
+    logged = {f"valid_{key}": value for key, value in metrics.items()}
+    run_id = log_run(run_name, params, logged, features, tracking_dir=tracking_dir)
+    return run_name, run_id, metrics
+
+
+def main(argv=None):
+    """CLI entry point: python -m src.train --model logreg --stage {1,2}."""
+    parser = argparse.ArgumentParser(description="Train a late-delivery model.")
+    parser.add_argument("--model", choices=["logreg"], required=True)
+    parser.add_argument("--stage", type=int, choices=[1, 2], required=True)
+    args = parser.parse_args(argv)
+
+    print("settings: fixed, no hyperparameter tuning; validation part only")
+    run_name, run_id, metrics = train_model(args.model, args.stage)
+    print(f"run: {run_name}")
+    print(f"run id: {run_id}")
+    print(f"n_features: {len(_features_for_stage(args.stage))}")
+    for key, value in metrics.items():
+        print(f"valid_{key}: {value:.4f}")
+    print(f"valid_lift (pr_auc / base_rate): {metrics['pr_auc'] / metrics['base_rate']:.4f}")
+
+
+if __name__ == "__main__":
+    main()

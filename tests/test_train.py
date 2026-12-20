@@ -1,10 +1,24 @@
 import json
 
+import numpy as np
+import pandas as pd
 import pytest
 from mlflow import MlflowClient
 
-from src.config import EXPERIMENT_NAME
-from src.train import _artifact_location, _tracking_uri, log_run
+from src.build_table import load_table, save_table
+from src.config import EXPERIMENT_NAME, STAGE1_FEATURES, STAGE2_FEATURES
+from src.metrics import evaluate
+from src.split import time_split
+from src.train import (
+    _artifact_location,
+    _tracking_uri,
+    build_logreg_pipeline,
+    load_train_valid,
+    log_run,
+    train_model,
+)
+
+FEATURE_TABLE_COLUMNS = ["order_id", "order_purchase_timestamp", "late"] + STAGE2_FEATURES
 
 
 def _client(tracking_dir):
@@ -67,3 +81,105 @@ def test_two_calls_create_two_runs(tmp_path):
     exp_id = client.get_run(r1).info.experiment_id
     runs = client.search_runs([exp_id])
     assert len(runs) == 2
+
+
+def _sample_table(n=40):
+    """A small hand-made feature table with missing values in it."""
+    rows = []
+    for i in range(n):
+        rows.append(
+            {
+                "order_id": f"o{i:03d}",
+                "order_purchase_timestamp": pd.Timestamp("2018-01-01")
+                + pd.Timedelta(hours=i),
+                "late": i % 2,
+                "est_days": 20.0 + (i % 5),
+                "n_items": 1 + (i % 3),
+                "n_sellers": 1,
+                "total_price": 50.0 + i,
+                "total_freight": 10.0 + (i % 7),
+                "total_weight_g": 500.0 + 10 * i,
+                "total_volume_cm3": 1000.0 + 20 * i,
+                "category": ["a", "b", "c"][i % 3],
+                "mean_photos": 2.0,
+                "seller_state": ["SP", "RJ"][i % 2],
+                "customer_state": ["SP", "MG"][i % 2],
+                "dist_km": 100.0 + i,
+                "same_city": i % 2,
+                "same_state": i % 2,
+                "payment_type": ["credit_card", "boleto"][i % 2],
+                "installments": 1 + (i % 4),
+                "purchase_month": 1 + (i % 12),
+                "purchase_weekday": i % 7,
+                "purchase_hour": i % 24,
+                "ship_limit_days": 2.0 + (i % 3),
+                "carrier_days": 2.0 + (i % 4),
+                "approve_hours": 0.5 + (i % 5),
+            }
+        )
+    df = pd.DataFrame(rows, columns=FEATURE_TABLE_COLUMNS)
+    # missing values: one numeric, one categorical
+    df.loc[3, "est_days"] = float("nan")
+    df.loc[7, "total_weight_g"] = float("nan")
+    df.loc[5, "payment_type"] = None
+    return df
+
+
+def test_load_train_valid_returns_two_parts_without_test(tmp_path):
+    table = _sample_table()
+    path = tmp_path / "features.csv"
+    save_table(table, path)
+
+    train, valid = load_train_valid(path)
+
+    assert isinstance(train, pd.DataFrame) and isinstance(valid, pd.DataFrame)
+    assert len(train) > 0 and len(valid) > 0
+    # the newest test part (discarded by load_train_valid) must not be included
+    _, _, test = time_split(load_table(path))
+    seen = set(train["order_id"]) | set(valid["order_id"])
+    assert seen.isdisjoint(set(test["order_id"]))
+    assert len(seen) == len(train) + len(valid)
+
+
+def test_logreg_pipeline_fits_with_missing_values():
+    table = _sample_table()
+    pipe = build_logreg_pipeline(STAGE1_FEATURES)
+
+    pipe.fit(table[STAGE1_FEATURES], table["late"])
+    proba = pipe.predict_proba(table[STAGE1_FEATURES])[:, 1]
+
+    assert np.all((proba >= 0.0) & (proba <= 1.0))
+
+
+def test_logreg_predicts_unseen_category_without_crashing():
+    table = _sample_table()
+    pipe = build_logreg_pipeline(STAGE1_FEATURES)
+    pipe.fit(table[STAGE1_FEATURES], table["late"])
+
+    new_row = table.iloc[[0]].copy()
+    new_row["category"] = "brand_new_category"
+    new_row["payment_type"] = "crypto"
+
+    proba = pipe.predict_proba(new_row[STAGE1_FEATURES])
+
+    assert proba.shape == (1, 2)
+    assert 0.0 <= proba[0, 1] <= 1.0
+
+
+def test_train_model_logs_a_run_to_temp_folder(tmp_path):
+    table = _sample_table()
+    path = tmp_path / "features.csv"
+    save_table(table, path)
+
+    run_name, run_id, metrics = train_model(
+        "logreg", 1, path=path, tracking_dir=tmp_path / "mlruns"
+    )
+
+    assert run_name == "logreg_stage1"
+    assert set(metrics) == set(evaluate([0, 1], [0.1, 0.9]))
+    run = _client(tmp_path / "mlruns").get_run(run_id)
+    assert run.data.tags["mlflow.runName"] == run_name
+    assert run.data.params["model"] == "logreg"
+    assert run.data.params["stage"] == "1"
+    assert run.data.params["n_features"] == str(len(STAGE1_FEATURES))
+    assert any(key.startswith("valid_") for key in run.data.metrics)

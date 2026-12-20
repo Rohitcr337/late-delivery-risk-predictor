@@ -68,6 +68,13 @@ STAGE1_FEATURES = [
 # Stage 2 inputs add the carrier handoff and approval delays to Stage 1.
 STAGE2_FEATURES = STAGE1_FEATURES + ["carrier_days", "approve_hours"]
 
+# Feature columns handled as categories by the models.
+CATEGORICAL_FEATURES = ["category", "seller_state", "customer_state", "payment_type"]
+
+# Numeric feature names, derived from the stage lists (never retyped).
+NUMERIC_STAGE1 = [f for f in STAGE1_FEATURES if f not in CATEGORICAL_FEATURES]
+NUMERIC_STAGE2 = [f for f in STAGE2_FEATURES if f not in CATEGORICAL_FEATURES]
+
 # Columns that must never be model inputs: the delivered date and every
 # order_reviews field (they are known only after delivery).
 FORBIDDEN_FEATURES = [
