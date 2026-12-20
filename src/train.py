@@ -11,7 +11,10 @@ import tempfile
 from pathlib import Path
 
 import mlflow
+import pandas as pd
+from lightgbm import LGBMClassifier
 from mlflow import MlflowClient
+from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
@@ -148,6 +151,58 @@ def build_logreg_pipeline(features):
     return Pipeline([("preprocess", preprocess), ("model", model)])
 
 
+class _CategoryCaster(BaseEstimator, TransformerMixin):
+    """Cast categorical columns to pandas ``category`` with training levels.
+
+    Remembers the categories seen during ``fit`` and, at ``transform`` time,
+    blanks any value that was not seen (so LightGBM treats it as missing).
+    """
+
+    def __init__(self, features, categorical_features):
+        self.features = features
+        self.categorical_features = categorical_features
+
+    def fit(self, X, y=None):
+        self.categories_ = {
+            col: pd.Index(pd.unique(X[col].dropna()))
+            for col in self.categorical_features
+        }
+        return self
+
+    def transform(self, X):
+        out = X[self.features].copy()
+        for col, categories in self.categories_.items():
+            known = out[col].isin(categories)
+            out[col] = pd.Categorical(out[col].where(known), categories=categories)
+        return out
+
+
+def build_lgbm_pipeline(features):
+    """LightGBM pipeline (Stage 1 or 2).
+
+    A small preprocessing step casts each categorical column to the pandas
+    ``category`` dtype using exactly the categories seen in training (an
+    unseen category becomes missing); LightGBM then handles them natively.
+    Settings are fixed: no early stopping and no tuning.
+    """
+    _, categorical = _split_columns(features)
+    prep = _CategoryCaster(features, categorical)
+    model = LGBMClassifier(
+        n_estimators=300,
+        learning_rate=0.05,
+        num_leaves=31,
+        min_child_samples=50,
+        subsample=0.8,
+        subsample_freq=1,
+        colsample_bytree=0.8,
+        reg_lambda=1.0,
+        class_weight="balanced",
+        random_state=RANDOM_STATE,
+        verbose=-1,
+    )
+    return Pipeline([("prep", prep), ("model", model)])
+
+
 # --- fitting and the CLI ---------------------------------------------------
 
 
@@ -164,9 +219,22 @@ _LOGREG_SETTINGS = {
     "random_state": RANDOM_STATE,
 }
 
+_LGBM_SETTINGS = {
+    "n_estimators": 300,
+    "learning_rate": 0.05,
+    "num_leaves": 31,
+    "min_child_samples": 50,
+    "subsample": 0.8,
+    "subsample_freq": 1,
+    "colsample_bytree": 0.8,
+    "reg_lambda": 1.0,
+    "class_weight": "balanced",
+    "random_state": RANDOM_STATE,
+}
+
 
 def _run_params(model_name, stage, features, n_train, n_valid):
-    settings = _LOGREG_SETTINGS
+    settings = _LOGREG_SETTINGS if model_name == "logreg" else _LGBM_SETTINGS
     return {
         "model": model_name,
         "stage": stage,
@@ -180,6 +248,8 @@ def _run_params(model_name, stage, features, n_train, n_valid):
 def _build_pipeline(model_name, features):
     if model_name == "logreg":
         return build_logreg_pipeline(features)
+    if model_name == "lgbm":
+        return build_lgbm_pipeline(features)
     raise ValueError(f"unknown model: {model_name!r}")
 
 
@@ -201,7 +271,7 @@ def train_model(model_name, stage, path=FEATURES_PATH, tracking_dir=MLFLOW_DIR):
 def main(argv=None):
     """CLI entry point: python -m src.train --model logreg --stage {1,2}."""
     parser = argparse.ArgumentParser(description="Train a late-delivery model.")
-    parser.add_argument("--model", choices=["logreg"], required=True)
+    parser.add_argument("--model", choices=["logreg", "lgbm"], required=True)
     parser.add_argument("--stage", type=int, choices=[1, 2], required=True)
     args = parser.parse_args(argv)
 

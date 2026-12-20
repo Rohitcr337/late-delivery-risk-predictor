@@ -12,6 +12,7 @@ from src.split import time_split
 from src.train import (
     _artifact_location,
     _tracking_uri,
+    build_lgbm_pipeline,
     build_logreg_pipeline,
     load_train_valid,
     log_run,
@@ -183,3 +184,57 @@ def test_train_model_logs_a_run_to_temp_folder(tmp_path):
     assert run.data.params["stage"] == "1"
     assert run.data.params["n_features"] == str(len(STAGE1_FEATURES))
     assert any(key.startswith("valid_") for key in run.data.metrics)
+
+
+def test_lgbm_pipeline_fits_with_missing_values():
+    table = _sample_table()
+    pipe = build_lgbm_pipeline(STAGE1_FEATURES)
+
+    pipe.fit(table[STAGE1_FEATURES], table["late"])
+    proba = pipe.predict_proba(table[STAGE1_FEATURES])[:, 1]
+
+    assert np.all((proba >= 0.0) & (proba <= 1.0))
+
+
+def test_lgbm_predicts_unseen_category_without_crashing():
+    table = _sample_table()
+    pipe = build_lgbm_pipeline(STAGE1_FEATURES)
+    pipe.fit(table[STAGE1_FEATURES], table["late"])
+
+    new_row = table.iloc[[0]].copy()
+    new_row["category"] = "brand_new_category"
+    new_row["payment_type"] = "crypto"
+
+    proba = pipe.predict_proba(new_row[STAGE1_FEATURES])
+
+    assert proba.shape == (1, 2)
+    assert 0.0 <= proba[0, 1] <= 1.0
+
+
+def test_lgbm_same_seed_gives_identical_predictions():
+    table = _sample_table()
+    p1 = build_lgbm_pipeline(STAGE1_FEATURES)
+    p2 = build_lgbm_pipeline(STAGE1_FEATURES)
+    p1.fit(table[STAGE1_FEATURES], table["late"])
+    p2.fit(table[STAGE1_FEATURES], table["late"])
+
+    a = p1.predict_proba(table[STAGE1_FEATURES])[:, 1]
+    b = p2.predict_proba(table[STAGE1_FEATURES])[:, 1]
+
+    np.testing.assert_allclose(a, b)
+
+
+def test_lgbm_uses_training_categories_at_prediction_time():
+    table = _sample_table()
+    pipe = build_lgbm_pipeline(STAGE1_FEATURES)
+    pipe.fit(table[STAGE1_FEATURES], table["late"])
+
+    prep = pipe.named_steps["prep"]
+    assert list(prep.categories_["category"]) == ["a", "b", "c"]
+
+    new_row = table.iloc[[0]].copy()
+    new_row["category"] = "brand_new_category"
+    transformed = prep.transform(new_row[STAGE1_FEATURES])
+
+    assert pd.isna(transformed.loc[0, "category"])
+    assert list(transformed["category"].cat.categories) == ["a", "b", "c"]
