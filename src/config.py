@@ -82,3 +82,13 @@ FORBIDDEN_FEATURES = [
 
 # Saved order-level feature table (label, purchase time and every input).
 FEATURES_PATH = PROCESSED_DIR / "features.csv"
+
+# Time-based split: newest TEST_FRACTION of rows is the test set; inside the
+# older part the newest VALID_FRACTION_OF_TRAIN rows are validation.
+TEST_FRACTION = 0.25
+VALID_FRACTION_OF_TRAIN = 0.20
+RANDOM_STATE = 42
+
+# Local MLflow tracking: a SQLite file inside the mlruns folder.
+MLFLOW_DIR = PROJECT_ROOT / "mlruns"
+EXPERIMENT_NAME = "late-delivery-risk"
