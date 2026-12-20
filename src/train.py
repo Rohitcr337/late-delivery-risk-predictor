@@ -92,9 +92,13 @@ def log_run(name, params, metrics, features, tracking_dir=MLFLOW_DIR):
 # --- feature lists and data loading ---------------------------------------
 
 
-def _features_for_stage(stage):
+def features_for_stage(stage):
     """Return the feature list for a stage: 1 -> Stage 1, 2 -> Stage 2."""
-    return STAGE2_FEATURES if stage == 2 else STAGE1_FEATURES
+    if stage == 1:
+        return STAGE1_FEATURES
+    if stage == 2:
+        return STAGE2_FEATURES
+    raise ValueError(f"unknown stage: {stage!r}")
 
 
 def load_train_valid(path=FEATURES_PATH):
@@ -256,7 +260,7 @@ def _build_pipeline(model_name, features):
 def train_model(model_name, stage, path=FEATURES_PATH, tracking_dir=MLFLOW_DIR):
     """Train one model/stage on train+valid and log a run. Returns
     ``(run_name, run_id, metrics)``."""
-    features = _features_for_stage(stage)
+    features = features_for_stage(stage)
     train, valid = load_train_valid(path)
     model = _build_pipeline(model_name, features)
     model, metrics = fit_and_evaluate(model, train, valid, features)
@@ -279,7 +283,7 @@ def main(argv=None):
     run_name, run_id, metrics = train_model(args.model, args.stage)
     print(f"run: {run_name}")
     print(f"run id: {run_id}")
-    print(f"n_features: {len(_features_for_stage(args.stage))}")
+    print(f"n_features: {len(features_for_stage(args.stage))}")
     for key, value in metrics.items():
         print(f"valid_{key}: {value:.4f}")
     print(f"valid_lift (pr_auc / base_rate): {metrics['pr_auc'] / metrics['base_rate']:.4f}")

@@ -14,6 +14,7 @@ from src.train import (
     _tracking_uri,
     build_lgbm_pipeline,
     build_logreg_pipeline,
+    features_for_stage,
     load_train_valid,
     log_run,
     train_model,
@@ -238,3 +239,11 @@ def test_lgbm_uses_training_categories_at_prediction_time():
 
     assert pd.isna(transformed.loc[0, "category"])
     assert list(transformed["category"].cat.categories) == ["a", "b", "c"]
+
+
+def test_features_for_stage():
+    assert features_for_stage(1) == STAGE1_FEATURES
+    assert features_for_stage(2) == STAGE1_FEATURES + ["carrier_days", "approve_hours"]
+    assert features_for_stage(2) == STAGE2_FEATURES
+    with pytest.raises(ValueError):
+        features_for_stage(3)
