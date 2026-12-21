@@ -107,6 +107,10 @@ MIN_MONTH_ROWS = 500
 # Rows sampled from the validation part for SHAP explanations.
 EXPLAIN_SAMPLE_ROWS = 2000
 
+# Calibration: candidate methods and number of reliability bins.
+CALIBRATION_METHODS = ("isotonic", "sigmoid")
+RELIABILITY_BINS = 10
+
 # Geography-only ablation inputs.
 GEOLOGY_FEATURES = [
     "dist_km",
