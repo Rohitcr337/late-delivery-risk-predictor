@@ -1,4 +1,4 @@
-# Late Delivery Risk Predictor
+# Two-Stage Delivery Delay Risk Scoring System
 
 Predicts which Olist e-commerce orders will arrive after their estimated delivery date.
 
