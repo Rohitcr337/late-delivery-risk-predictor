@@ -6,7 +6,12 @@ import pytest
 from mlflow import MlflowClient
 
 from src.build_table import load_table, save_table
-from src.config import EXPERIMENT_NAME, STAGE1_FEATURES, STAGE2_FEATURES
+from src.config import (
+    CATEGORICAL_FEATURES,
+    EXPERIMENT_NAME,
+    STAGE1_FEATURES,
+    STAGE2_FEATURES,
+)
 from src.metrics import evaluate
 from src.split import time_split
 from src.train import (
@@ -15,8 +20,10 @@ from src.train import (
     build_lgbm_pipeline,
     build_logreg_pipeline,
     features_for_stage,
+    load_model,
     load_train_valid,
     log_run,
+    save_models,
     train_model,
 )
 
@@ -247,3 +254,38 @@ def test_features_for_stage():
     assert features_for_stage(2) == STAGE2_FEATURES
     with pytest.raises(ValueError):
         features_for_stage(3)
+
+
+def _small_feature_table(n=200):
+    ts = pd.date_range("2018-01-01", periods=n, freq="h")
+    data = {
+        "order_id": [f"o{i:04d}" for i in range(n)],
+        "order_purchase_timestamp": ts,
+        "late": [1 if i % 6 == 0 else 0 for i in range(n)],
+    }
+    rng = np.random.default_rng(1)
+    for f in STAGE2_FEATURES:
+        if f in CATEGORICAL_FEATURES:
+            data[f] = [f"cat_{i % 2}" for i in range(n)]
+        else:
+            data[f] = rng.uniform(0, 50, n)
+    return pd.DataFrame(data)
+
+
+def test_save_and_load_model_roundtrip(tmp_path):
+    table = _small_feature_table()
+    paths = save_models(table, models_dir=tmp_path)
+    assert set(paths) == {1, 2}
+    assert paths[1].name == "stage1_lgbm.joblib"
+    assert paths[2].name == "stage2_lgbm.joblib"
+
+    train, valid, _test = time_split(table)
+    for stage in (1, 2):
+        features = features_for_stage(stage)
+        reference = build_lgbm_pipeline(features)
+        reference.fit(train[features], train["late"])
+        loaded = load_model(stage, models_dir=tmp_path)
+        X = valid[features].head(20)
+        np.testing.assert_allclose(
+            loaded.predict_proba(X)[:, 1], reference.predict_proba(X)[:, 1]
+        )

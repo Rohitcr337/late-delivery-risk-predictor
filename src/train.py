@@ -10,6 +10,7 @@ import json
 import tempfile
 from pathlib import Path
 
+import joblib
 import mlflow
 import pandas as pd
 from lightgbm import LGBMClassifier
@@ -27,6 +28,7 @@ from src.config import (
     EXPERIMENT_NAME,
     FEATURES_PATH,
     MLFLOW_DIR,
+    PROJECT_ROOT,
     RANDOM_STATE,
     STAGE1_FEATURES,
     STAGE2_FEATURES,
@@ -270,6 +272,45 @@ def train_model(model_name, stage, path=FEATURES_PATH, tracking_dir=MLFLOW_DIR):
     logged = {f"valid_{key}": value for key, value in metrics.items()}
     run_id = log_run(run_name, params, logged, features, tracking_dir=tracking_dir)
     return run_name, run_id, metrics
+
+
+# --- saved pipelines --------------------------------------------------------
+
+MODELS_DIR = PROJECT_ROOT / "models"
+
+
+def _model_path(stage, models_dir):
+    return Path(models_dir) / f"stage{stage}_lgbm.joblib"
+
+
+def save_models(table=None, models_dir=MODELS_DIR):
+    """Fit the two LightGBM pipelines on the train part only and save them.
+
+    Writes ``stage1_lgbm.joblib`` and ``stage2_lgbm.joblib`` into
+    ``models_dir`` and returns ``{stage: path}``.
+    """
+    if table is None:
+        table = load_table(FEATURES_PATH)
+    train, _valid, _test = time_split(table)
+
+    models_dir = Path(models_dir)
+    models_dir.mkdir(parents=True, exist_ok=True)
+    paths = {}
+    for stage in (1, 2):
+        features = features_for_stage(stage)
+        model = build_lgbm_pipeline(features)
+        model.fit(train[features], train["late"])
+        path = _model_path(stage, models_dir)
+        joblib.dump(model, path)
+        paths[stage] = path
+    return paths
+
+
+def load_model(stage, models_dir=MODELS_DIR):
+    """Load a saved LightGBM pipeline for stage 1 or 2."""
+    if stage not in (1, 2):
+        raise ValueError(f"unknown stage: {stage!r}")
+    return joblib.load(_model_path(stage, models_dir))
 
 
 def main(argv=None):
