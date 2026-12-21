@@ -99,3 +99,16 @@ RANDOM_STATE = 42
 # Local MLflow tracking: a SQLite file inside the mlruns folder.
 MLFLOW_DIR = PROJECT_ROOT / "mlruns"
 EXPERIMENT_NAME = "late-delivery-risk"
+
+# Final evaluation output (git-ignored) and minimum rows per monthly bucket.
+RESULTS_PATH = PROJECT_ROOT / "reports" / "results_stage_comparison.json"
+MIN_MONTH_ROWS = 500
+
+# Geography-only ablation inputs.
+GEOLOGY_FEATURES = [
+    "dist_km",
+    "same_city",
+    "same_state",
+    "seller_state",
+    "customer_state",
+]
