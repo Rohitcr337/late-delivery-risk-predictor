@@ -104,6 +104,9 @@ EXPERIMENT_NAME = "late-delivery-risk"
 RESULTS_PATH = PROJECT_ROOT / "reports" / "results_stage_comparison.json"
 MIN_MONTH_ROWS = 500
 
+# Rows sampled from the validation part for SHAP explanations.
+EXPLAIN_SAMPLE_ROWS = 2000
+
 # Geography-only ablation inputs.
 GEOLOGY_FEATURES = [
     "dist_km",
