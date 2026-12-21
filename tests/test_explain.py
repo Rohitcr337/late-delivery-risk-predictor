@@ -67,3 +67,101 @@ def test_plot_importance_writes_file(fitted, tmp_path):
     out = tmp_path / "importance.png"
     plot_importance(importance, out)
     assert out.exists() and out.stat().st_size > 0
+
+
+# --- plain-English reasons --------------------------------------------------
+
+from src.config import STAGE2_FEATURES
+from src.explain import FEATURE_PHRASES, _describe, build_explainer, explain_order
+
+REASON_FEATURES = [
+    "est_days",
+    "total_price",
+    "dist_km",
+    "category",
+    "payment_type",
+    "same_city",
+    "carrier_days",
+    "approve_hours",
+]
+
+
+def _reason_table(n=200):
+    rng = np.random.default_rng(2)
+    df = pd.DataFrame(
+        {
+            "est_days": rng.uniform(5, 30, n),
+            "total_price": rng.uniform(10, 500, n),
+            "dist_km": rng.uniform(0, 3000, n),
+            "category": rng.choice(["cat_a", "cat_b"], n),
+            "payment_type": rng.choice(["credit_card", "boleto"], n),
+            "same_city": rng.integers(0, 2, n),
+            "carrier_days": rng.uniform(0, 20, n),
+            "approve_hours": rng.uniform(0, 100, n),
+        }
+    )
+    df.loc[df.index[::13], "est_days"] = np.nan
+    df["late"] = (df["dist_km"] + rng.normal(0, 300, n) > 1500).astype(int)
+    return df
+
+
+@pytest.fixture(scope="module")
+def reason_fitted():
+    df = _reason_table()
+    pipe = build_lgbm_pipeline(REASON_FEATURES)
+    pipe.fit(df[REASON_FEATURES], df["late"])
+    return pipe, df
+
+
+def test_every_stage2_feature_has_phrases():
+    for feature in STAGE2_FEATURES:
+        assert feature in FEATURE_PHRASES, f"missing phrase for {feature}"
+        entry = FEATURE_PHRASES[feature]
+        assert "name" in entry
+        if feature in ("category", "seller_state", "customer_state", "payment_type"):
+            assert "cat" in entry and "{value}" in entry["cat"]
+        else:
+            assert "high" in entry and "low" in entry
+
+
+def test_explain_order_returns_three_readable_strings(reason_fitted):
+    pipe, df = reason_fitted
+    explainer = build_explainer(pipe, df)
+    reasons = explain_order(explainer, df[REASON_FEATURES].iloc[[7]])
+
+    assert len(reasons) == 3
+    for reason in reasons:
+        assert reason.endswith(" (raises risk)") or reason.endswith(" (lowers risk)")
+        # no raw column name (underscore names) leaks into the text
+        for feature in REASON_FEATURES:
+            if "_" in feature:
+                assert feature not in reason
+
+
+def test_direction_matches_shap_sign(reason_fitted):
+    pipe, df = reason_fitted
+    explainer = build_explainer(pipe, df)
+    row = df[REASON_FEATURES].iloc[[11]]
+    reasons = explain_order(explainer, row)
+
+    shap_df, _ = shap_values(pipe, row)
+    contrib = shap_df.iloc[0]
+    top = contrib.abs().sort_values(ascending=False).head(3)
+    expected_suffixes = [
+        " (raises risk)" if contrib[name] > 0 else " (lowers risk)"
+        for name in top.index
+    ]
+    # reasons follow the same order as the top contributions
+    assert [r[-14:] for r in reasons] == expected_suffixes
+
+
+def test_missing_numeric_value_is_handled():
+    text = _describe("est_days", np.nan, 15.0, 0.4)
+    assert text == "missing information about estimated delivery window (raises risk)"
+
+
+def test_explain_order_is_deterministic(reason_fitted):
+    pipe, df = reason_fitted
+    explainer = build_explainer(pipe, df)
+    row = df[REASON_FEATURES].iloc[[3]]
+    assert explain_order(explainer, row) == explain_order(explainer, row)
