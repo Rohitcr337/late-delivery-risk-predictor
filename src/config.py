@@ -123,6 +123,15 @@ MEDIUM_CUTOFF_FRACTION = 0.5
 RISK_LABELS = ("Low", "Medium", "High")
 THRESHOLDS_PATH = PROJECT_ROOT / "models" / "thresholds.json"
 
+# Input limits learned from the train part, saved next to the thresholds.
+LIMITS_PATH = PROJECT_ROOT / "models" / "limits.json"
+# Ranges are widened by this fraction of their width on each side.
+LIMIT_MARGIN = 0.10
+API_NOTE = (
+    "Predicted risk from order details, not live tracking. "
+    "The cost figures behind the risk bands are assumptions."
+)
+
 # Geography-only ablation inputs.
 GEOLOGY_FEATURES = [
     "dist_km",
