@@ -14,6 +14,7 @@ from sklearn.linear_model import LogisticRegression
 
 from src.config import (
     CALIBRATION_METHODS,
+    CATEGORICAL_FEATURES,
     COST_FALSE_ALARM,
     COST_MISSED_LATE,
     MEDIUM_CUTOFF_FRACTION,
@@ -21,6 +22,7 @@ from src.config import (
     THRESHOLDS_PATH,
     THRESHOLD_GRID_STEP,
 )
+from src.train import features_for_stage
 
 _EPS = 1e-6
 
@@ -371,3 +373,87 @@ def load_thresholds(path=THRESHOLDS_PATH):
         int(stage): (vals["medium_cutoff"], vals["high_cutoff"])
         for stage, vals in payload["stages"].items()
     }
+
+# --- single-order scoring -----------------------------------------------------
+
+_STAGE2_ONLY_FIELDS = {"carrier_days", "approve_hours"}
+_SCORER = None
+
+
+class Scorer:
+    """Scores one order at a time for Stage 1 or Stage 2.
+
+    Holds, per stage, a CalibratedModel, an OrderExplainer built from the raw
+    pipeline inside it, and the (medium, high) risk-band cutoffs.
+    """
+
+    def __init__(self, calibrated_models, explainers, thresholds):
+        self.calibrated_models = calibrated_models
+        self.explainers = explainers
+        self.thresholds = thresholds
+
+    def _feature_dict(self, features, stage):
+        if stage not in (1, 2):
+            raise ValueError(f"unknown stage: {stage!r}")
+        stage_features = features_for_stage(stage)
+        if isinstance(features, pd.DataFrame):
+            if len(features) != 1:
+                raise ValueError("features must be a dict or a one-row DataFrame")
+            given = features.iloc[0].to_dict()
+        else:
+            given = dict(features)
+        unknown = sorted(set(given) - set(stage_features))
+        if stage == 1 and set(unknown) & _STAGE2_ONLY_FIELDS:
+            raise ValueError(
+                "carrier_days and approve_hours are Stage 2 only "
+                "(they would leak delivery outcomes into Stage 1)"
+            )
+        if unknown:
+            raise ValueError(f"unknown feature(s) for stage {stage}: {unknown}")
+        row = pd.DataFrame(
+            [{f: given.get(f, np.nan) for f in stage_features}]
+        )
+        for f in stage_features:
+            if f not in CATEGORICAL_FEATURES:
+                row[f] = pd.to_numeric(row[f], errors="coerce")
+        return row
+
+    def score(self, features, stage, top_k=3):
+        """Return {"probability", "risk", "reasons"} for one order."""
+        from src.explain import explain_order
+
+        row = self._feature_dict(features, stage)
+        model = self.calibrated_models[stage]
+        explainer = self.explainers[stage]
+        medium, high = self.thresholds[stage]
+
+        prob = float(model.predict_proba(row)[:, 1][0])
+        risk = assign_risk(prob, medium, high)
+        reasons = explain_order(explainer, row, top_k=top_k)
+        return {"probability": prob, "risk": risk, "reasons": reasons}
+
+
+def load_scorer():
+    """Load calibrated models, thresholds and train-based explainers."""
+    import joblib
+
+    from src.explain import build_explainer
+    from src.train import MODELS_DIR, load_train_valid
+
+    train, _valid = load_train_valid()
+    calibrated_models, explainers = {}, {}
+    for stage in (1, 2):
+        calibrated = joblib.load(MODELS_DIR / f"stage{stage}_calibrated.joblib")
+        calibrated_models[stage] = calibrated
+        explainers[stage] = build_explainer(calibrated.pipeline, train)
+    return Scorer(calibrated_models, explainers, load_thresholds())
+
+
+def score_order(features, stage, scorer=None):
+    """Score one order; reuses a single Scorer across calls."""
+    global _SCORER
+    if scorer is None:
+        if _SCORER is None:
+            _SCORER = load_scorer()
+        scorer = _SCORER
+    return scorer.score(features, stage)

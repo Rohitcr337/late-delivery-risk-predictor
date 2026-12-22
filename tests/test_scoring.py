@@ -4,7 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.config import COST_FALSE_ALARM, COST_MISSED_LATE
+from src.config import COST_FALSE_ALARM, COST_MISSED_LATE, STAGE1_FEATURES, STAGE2_FEATURES
+from src.explain import build_explainer
 from src.scoring import (
     assign_risk,
     bands_from_threshold,
@@ -220,3 +221,150 @@ def test_thresholds_round_trip(tmp_path):
     payload = json.loads(path.read_text())
     assert payload["cost_false_alarm"] == COST_FALSE_ALARM
     assert payload["cost_missed_late"] == COST_MISSED_LATE
+
+# --- Scorer / score_order -----------------------------------------------------
+
+from src.config import STAGE1_FEATURES, STAGE2_FEATURES
+from src.scoring import Scorer, score_order
+from src.train import build_lgbm_pipeline
+
+_STAGE1_NUMERIC = [
+    "est_days", "n_items", "n_sellers", "total_price", "total_freight",
+    "total_weight_g", "total_volume_cm3", "mean_photos", "dist_km",
+    "same_city", "same_state", "installments", "purchase_month",
+    "purchase_weekday", "purchase_hour", "ship_limit_days",
+]
+_STAGE_CATEGORICAL = ["category", "seller_state", "customer_state", "payment_type"]
+
+
+def _scorer_table(n=160):
+    rng = np.random.default_rng(7)
+    df = pd.DataFrame(index=range(n))
+    for col in _STAGE1_NUMERIC:
+        df[col] = rng.uniform(0, 100, n)
+    df["same_city"] = rng.integers(0, 2, n)
+    df["same_state"] = rng.integers(0, 2, n)
+    df["purchase_month"] = rng.integers(1, 13, n)
+    df["purchase_weekday"] = rng.integers(0, 7, n)
+    df["purchase_hour"] = rng.integers(0, 24, n)
+    df["category"] = rng.choice(["cat_a", "cat_b"], n)
+    df["seller_state"] = rng.choice(["SP", "RJ"], n)
+    df["customer_state"] = rng.choice(["SP", "BA", "AL"], n)
+    df["payment_type"] = rng.choice(["credit_card", "boleto"], n)
+    df["carrier_days"] = rng.uniform(0, 30, n)
+    df["approve_hours"] = rng.uniform(0, 200, n)
+    df.loc[df.index[::11], "est_days"] = np.nan
+    df.loc[df.index[::13], "carrier_days"] = np.nan
+    df["late"] = (df["dist_km"] + rng.normal(0, 500, n) > 1500).astype(int)
+    return df
+
+
+@pytest.fixture(scope="module")
+def scorer():
+    df = _scorer_table()
+    models, explainers = {}, {}
+    for stage, features in [(1, STAGE1_FEATURES), (2, STAGE2_FEATURES)]:
+        pipe = build_lgbm_pipeline(features)
+        pipe.fit(df[features], df["late"])
+        raw = pipe.predict_proba(df[features])[:, 1]
+        cal = Calibrator("isotonic").fit(raw, df["late"].to_numpy())
+        models[stage] = CalibratedModel(pipe, cal)
+        explainers[stage] = build_explainer(pipe, df)
+    thresholds = {1: (0.05, 0.15), 2: (0.04, 0.12)}
+    return Scorer(models, explainers, thresholds), df
+
+
+def _sample_order(df, idx=0, stage=2):
+    features = STAGE1_FEATURES if stage == 1 else STAGE2_FEATURES
+    row = df.iloc[[idx]]
+    return {c: row[c].iloc[0] for c in features}
+
+
+def test_score_return_shape_and_ranges(scorer):
+    sc, df = scorer
+    out = sc.score(_sample_order(df, stage=1), stage=1)
+    assert set(out) == {"probability", "risk", "reasons"}
+    assert 0.0 <= out["probability"] <= 1.0
+    assert out["risk"] in ("Low", "Medium", "High")
+    assert len(out["reasons"]) == 3
+    for r in out["reasons"]:
+        assert r.endswith(" (raises risk)") or r.endswith(" (lowers risk)")
+
+
+def test_score_accepts_one_row_dataframe(scorer):
+    sc, df = scorer
+    row = df.iloc[[3]][STAGE1_FEATURES]
+    out = sc.score(row, stage=1)
+    assert 0.0 <= out["probability"] <= 1.0
+    assert len(out["reasons"]) == 3
+
+
+def test_score_missing_optional_fields(scorer):
+    sc, _df = scorer
+    out = sc.score({"est_days": 12.0, "customer_state": "SP"}, stage=1)
+    assert 0.0 <= out["probability"] <= 1.0
+    assert len(out["reasons"]) == 3
+
+
+def test_score_unseen_category_is_missing(scorer):
+    sc, df = scorer
+    order = _sample_order(df, stage=1)
+    order["category"] = "never_seen_category"
+    out = sc.score(order, stage=1)
+    assert 0.0 <= out["probability"] <= 1.0
+
+
+def test_stage1_rejects_stage2_fields(scorer):
+    sc, df = scorer
+    order = _sample_order(df)
+    with pytest.raises(ValueError, match="Stage 2"):
+        sc.score(order, stage=1)
+    order.pop("carrier_days")
+    order.pop("approve_hours")
+    sc.score(order, stage=1)  # no error without them
+
+
+def test_score_unknown_key_names_it(scorer):
+    sc, df = scorer
+    order = _sample_order(df)
+    order.pop("carrier_days")
+    order.pop("approve_hours")
+    order["not_a_feature"] = 1
+    with pytest.raises(ValueError, match="not_a_feature"):
+        sc.score(order, stage=1)
+
+
+def test_score_invalid_stage(scorer):
+    sc, df = scorer
+    with pytest.raises(ValueError, match="stage"):
+        sc.score(_sample_order(df), stage=3)
+
+
+def test_score_is_deterministic(scorer):
+    sc, df = scorer
+    order = _sample_order(df, idx=5)
+    assert sc.score(order, stage=2) == sc.score(order, stage=2)
+
+
+def test_score_order_module_function_uses_injected_scorer(scorer):
+    sc, df = scorer
+    order = _sample_order(df, stage=1)
+    out = score_order(order, stage=1, scorer=sc)
+    assert set(out) == {"probability", "risk", "reasons"}
+
+
+def test_monotone_model_probability_order(scorer):
+    sc, df = scorer
+
+    class _Monotone:
+        def predict_proba(self, X):
+            p = np.clip(X["dist_km"].to_numpy() / 5000.0, 0.0, 1.0)
+            return np.column_stack([1 - p, p])
+
+    sc.calibrated_models[1] = _Monotone()
+    near = _sample_order(df, idx=0, stage=1)
+    far = dict(near)
+    far["dist_km"] = near["dist_km"] + 4000
+    p_near = sc.score(near, stage=1)["probability"]
+    p_far = sc.score(far, stage=1)["probability"]
+    assert p_far >= p_near
