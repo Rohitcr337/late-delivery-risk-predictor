@@ -5,34 +5,52 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException
 
+from app.schemas import OrderStage1, check_against_limits, order_to_features
+from src.config import API_NOTE
 from src.scoring import load_scorer
 
 logger = logging.getLogger("api")
 
 _MISSING_HINT = (
     "Scorer is not loaded. Expected files: models/stage1_calibrated.joblib, "
-    "models/stage2_calibrated.joblib and models/thresholds.json. Rebuild them "
-    "with the Phase 3/4 training and calibration scripts."
+    "models/stage2_calibrated.joblib, models/thresholds.json and "
+    "models/limits.json. Rebuild them with the Phase 3/4 training, "
+    "calibration and limits scripts."
 )
 
 
-def create_app(scorer_loader=None):
-    """Build the FastAPI app; ``scorer_loader`` is injectable for tests."""
-    loader = scorer_loader or load_scorer
+def _load_limits_bundle():
+    """Return ``(limits, city_centroids, state_centroids)``."""
+    from src.geo import load_lookups
+    from src.limits import load_limits
+
+    return load_limits(), *load_lookups()
+
+
+def create_app(scorer_loader=None, limits_loader=None):
+    """Build the FastAPI app; loaders are injectable for tests."""
+    scorer_fn = scorer_loader or load_scorer
+    limits_fn = limits_loader or _load_limits_bundle
 
     @asynccontextmanager
     async def lifespan(app):
+        app.state.scorer = None
+        app.state.limits = None
+        app.state.city_centroids = None
+        app.state.state_centroids = None
+        app.state.ready = False
         try:
-            app.state.scorer = loader()
+            app.state.scorer = scorer_fn()
+            (
+                app.state.limits,
+                app.state.city_centroids,
+                app.state.state_centroids,
+            ) = limits_fn()
             app.state.ready = True
         except FileNotFoundError as exc:
-            logger.error("scorer files missing: %s", exc)
-            app.state.scorer = None
-            app.state.ready = False
+            logger.error("required model/limits file missing: %s", exc)
         except Exception:
             logger.exception("scorer failed to load")
-            app.state.scorer = None
-            app.state.ready = False
         yield
 
     app = FastAPI(
@@ -48,12 +66,29 @@ def create_app(scorer_loader=None):
         }
 
     def get_scorer():
-        scorer = getattr(app.state, "scorer", None)
-        if scorer is None:
+        if not getattr(app.state, "ready", False):
             raise HTTPException(status_code=503, detail=_MISSING_HINT)
-        return scorer
+        return app.state.scorer
 
     app.get_scorer = get_scorer
+
+    @app.post("/predict")
+    def predict(order: OrderStage1, scorer=Depends(get_scorer)):
+        problems = check_against_limits(order, app.state.limits)
+        if problems:
+            raise HTTPException(status_code=422, detail=problems)
+        features = order_to_features(
+            order, app.state.city_centroids, app.state.state_centroids
+        )
+        result = scorer.score(features, 1)
+        return {
+            "probability": round(float(result["probability"]), 4),
+            "risk": result["risk"],
+            "reasons": result["reasons"],
+            "stage": 1,
+            "note": API_NOTE,
+        }
+
     return app
 
 
