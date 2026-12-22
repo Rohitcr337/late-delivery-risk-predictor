@@ -5,8 +5,12 @@ import pytest
 from src.scoring import (
     CalibratedModel,
     Calibrator,
+    best_threshold,
     brier,
+    cost_curve,
     expected_calibration_error,
+    expected_cost,
+    plot_cost_curve,
     reliability_table,
 )
 from src.train import build_lgbm_pipeline
@@ -93,3 +97,74 @@ def test_calibrated_model_predict_proba_shape():
     assert proba.shape == (len(df), 2)
     assert (proba >= 0).all() and (proba <= 1).all()
     np.testing.assert_allclose(proba.sum(axis=1), 1.0)
+
+# --- cost-based threshold ----------------------------------------------------
+
+
+def _cost_example():
+    # two on-time orders score low, two late orders score high
+    y = np.array([0, 0, 1, 1])
+    p = np.array([0.05, 0.35, 0.65, 0.95])
+    return y, p
+
+
+def test_expected_cost_hand_computed():
+    y, p = _cost_example()
+    # t=0.5 flags the two late orders only -> zero cost
+    assert expected_cost(y, p, 0.5) == pytest.approx(0.0)
+    # t=0.3 also flags the 0.35 on-time order -> one false alarm / 4 orders
+    assert expected_cost(y, p, 0.3) == pytest.approx(0.25)
+    # t=0.96 flags nothing -> both late orders missed -> 2*5/4
+    assert expected_cost(y, p, 0.96) == pytest.approx(2.5)
+
+
+def test_best_threshold_ties_pick_highest():
+    y, p = _cost_example()
+    best = best_threshold(y, p, step=0.1)
+    # cost 0 for any t in (0.35, 0.65]; grid ties -> highest is ~0.6
+    assert best["cost"] == pytest.approx(0.0)
+    assert best["threshold"] == pytest.approx(0.6)
+    assert best["theoretical_threshold"] == pytest.approx(1 / 6)
+
+
+def test_best_threshold_never_worse_than_extremes():
+    y, p = _cost_example()
+    best = best_threshold(y, p, step=0.1)
+    assert best["cost"] <= best["cost_flag_none"]
+    assert best["cost_flag_all"] == pytest.approx(0.5)
+    assert best["cost_flag_none"] == pytest.approx(2.5)
+
+
+def test_cheap_miss_makes_flagging_nothing_optimal():
+    # anti-informative scores plus a nearly free miss -> flag nothing wins
+    y = np.array([0, 1])
+    p = np.array([0.9, 0.1])
+    best = best_threshold(y, p, cost_false_alarm=1.0, cost_missed_late=0.01, step=0.1)
+    assert best["cost"] == pytest.approx(best["cost_flag_none"])
+    assert best["threshold"] > 0.9
+
+
+def test_cost_curve_grid_inside_unit_interval():
+    y, p = _cost_example()
+    curve = cost_curve(y, p, step=0.1)
+    assert list(curve.columns) == [
+        "threshold",
+        "cost",
+        "flagged_share",
+        "precision",
+        "recall",
+    ]
+    assert (curve["threshold"] > 0).all() and (curve["threshold"] < 1).all()
+    # at the best region precision and recall are both 1
+    row = curve.loc[(curve["threshold"] - 0.6).abs() < 1e-9].iloc[0]
+    assert row["precision"] == pytest.approx(1.0)
+    assert row["recall"] == pytest.approx(1.0)
+
+
+def test_plot_cost_curve_writes_file(tmp_path):
+    y, p = _cost_example()
+    curve = cost_curve(y, p, step=0.1)
+    best = best_threshold(y, p, step=0.1)
+    out = tmp_path / "curve.png"
+    plot_cost_curve(curve, best, out)
+    assert out.exists() and out.stat().st_size > 0

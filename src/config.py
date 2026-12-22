@@ -111,6 +111,12 @@ EXPLAIN_SAMPLE_ROWS = 2000
 CALIBRATION_METHODS = ("isotonic", "sigmoid")
 RELIABILITY_BINS = 10
 
+# Cost-based flagging threshold. The two costs are ASSUMPTIONS in arbitrary
+# cost units (only their ratio matters), not measured values.
+COST_FALSE_ALARM = 1.0
+COST_MISSED_LATE = 5.0
+THRESHOLD_GRID_STEP = 0.005
+
 # Geography-only ablation inputs.
 GEOLOGY_FEATURES = [
     "dist_km",

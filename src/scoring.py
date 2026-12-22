@@ -1,11 +1,21 @@
 """Probability calibration, risk bands inputs and reliability reporting."""
 
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from sklearn.isotonic import IsotonicRegression
 from sklearn.linear_model import LogisticRegression
 
-from src.config import CALIBRATION_METHODS, RELIABILITY_BINS
+from src.config import (
+    CALIBRATION_METHODS,
+    COST_FALSE_ALARM,
+    COST_MISSED_LATE,
+    RELIABILITY_BINS,
+    THRESHOLD_GRID_STEP,
+)
 
 _EPS = 1e-6
 
@@ -166,3 +176,139 @@ def calibrate_stage(pipeline, features, valid):
         "ece_after": expected_calibration_error(y, cal_prob),
     }
     return calibrated, report
+
+
+# --- cost-based flagging threshold ------------------------------------------
+
+
+def expected_cost(
+    y_true,
+    y_prob,
+    threshold,
+    cost_false_alarm=COST_FALSE_ALARM,
+    cost_missed_late=COST_MISSED_LATE,
+):
+    """Average cost per order when flagging every order with prob >= threshold.
+
+    A false alarm is a flagged order that is not late; a miss is an unflagged
+    late order. Flagged late orders and unflagged on-time orders cost nothing.
+    """
+    y_true = np.asarray(y_true)
+    y_prob = np.asarray(y_prob, dtype=float)
+    flagged = y_prob >= threshold
+    false_alarms = int((flagged & (y_true == 0)).sum())
+    misses = int(((~flagged) & (y_true == 1)).sum())
+    total = false_alarms * cost_false_alarm + misses * cost_missed_late
+    return float(total / len(y_true))
+
+
+def _precision_recall(y_true, flagged):
+    positives = int((y_true == 1).sum())
+    tp = int((flagged & (y_true == 1)).sum())
+    flagged_n = int(flagged.sum())
+    precision = tp / flagged_n if flagged_n else 0.0
+    recall = tp / positives if positives else 0.0
+    return precision, recall
+
+
+def cost_curve(
+    y_true,
+    y_prob,
+    cost_false_alarm=COST_FALSE_ALARM,
+    cost_missed_late=COST_MISSED_LATE,
+    step=THRESHOLD_GRID_STEP,
+):
+    """Cost, flagged share, precision and recall over a threshold grid."""
+    y_true = np.asarray(y_true)
+    y_prob = np.asarray(y_prob, dtype=float)
+    rows = []
+    for t in np.arange(step, 1.0, step):
+        flagged = y_prob >= t
+        precision, recall = _precision_recall(y_true, flagged)
+        rows.append(
+            {
+                "threshold": float(t),
+                "cost": expected_cost(
+                    y_true, y_prob, t, cost_false_alarm, cost_missed_late
+                ),
+                "flagged_share": float(flagged.mean()),
+                "precision": precision,
+                "recall": recall,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def best_threshold(
+    y_true,
+    y_prob,
+    cost_false_alarm=COST_FALSE_ALARM,
+    cost_missed_late=COST_MISSED_LATE,
+    step=THRESHOLD_GRID_STEP,
+):
+    """Lowest-cost threshold; ties go to the highest threshold.
+
+    The candidate set is the cost-curve grid plus two sentinels that express
+    "flag nothing" (just above 1) and "flag everything" (0), so the result is
+    never worse than either extreme policy.
+    """
+    y_true = np.asarray(y_true)
+    y_prob = np.asarray(y_prob, dtype=float)
+    n = len(y_true)
+    positives = int((y_true == 1).sum())
+    cost_flag_none = positives * cost_missed_late / n
+    cost_flag_all = (n - positives) * cost_false_alarm / n
+
+    candidates = np.concatenate(
+        [
+            [0.0],
+            np.arange(step, 1.0, step),
+            [np.nextafter(1.0, 2.0)],
+        ]
+    )
+    scored = [
+        (expected_cost(y_true, y_prob, t, cost_false_alarm, cost_missed_late), t)
+        for t in candidates
+    ]
+    best_cost = min(c for c, _ in scored)
+    best_t = max(t for c, t in scored if c == best_cost)
+    return {
+        "threshold": float(best_t),
+        "cost": float(best_cost),
+        "cost_flag_none": float(cost_flag_none),
+        "cost_flag_all": float(cost_flag_all),
+        "theoretical_threshold": float(
+            cost_false_alarm / (cost_false_alarm + cost_missed_late)
+        ),
+    }
+
+
+def plot_cost_curve(curve, best, path):
+    """Save the cost-versus-threshold curve with the best threshold marked."""
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    ax.plot(curve["threshold"], curve["cost"], label="cost per order")
+    ax.axvline(
+        best["threshold"],
+        color="red",
+        linestyle="--",
+        label=f"best t={best['threshold']:.3f}",
+    )
+    ax.axhline(
+        best["cost_flag_none"],
+        color="gray",
+        linestyle=":",
+        label="flag none",
+    )
+    ax.axhline(
+        best["cost_flag_all"],
+        color="gray",
+        linestyle="-.",
+        label="flag all",
+    )
+    ax.set_xlabel("threshold")
+    ax.set_ylabel("average cost per order")
+    ax.set_title("Cost curve")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
