@@ -117,6 +117,12 @@ COST_FALSE_ALARM = 1.0
 COST_MISSED_LATE = 5.0
 THRESHOLD_GRID_STEP = 0.005
 
+# Risk bands: the High cutoff is the cost-optimal threshold; the Medium
+# cutoff is that threshold scaled down by this fraction.
+MEDIUM_CUTOFF_FRACTION = 0.5
+RISK_LABELS = ("Low", "Medium", "High")
+THRESHOLDS_PATH = PROJECT_ROOT / "models" / "thresholds.json"
+
 # Geography-only ablation inputs.
 GEOLOGY_FEATURES = [
     "dist_km",

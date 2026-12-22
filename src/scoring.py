@@ -1,5 +1,8 @@
 """Probability calibration, risk bands inputs and reliability reporting."""
 
+import json
+from pathlib import Path
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -13,7 +16,9 @@ from src.config import (
     CALIBRATION_METHODS,
     COST_FALSE_ALARM,
     COST_MISSED_LATE,
+    MEDIUM_CUTOFF_FRACTION,
     RELIABILITY_BINS,
+    THRESHOLDS_PATH,
     THRESHOLD_GRID_STEP,
 )
 
@@ -312,3 +317,57 @@ def plot_cost_curve(curve, best, path):
     fig.tight_layout()
     fig.savefig(path, dpi=150)
     plt.close(fig)
+
+# --- risk bands ---------------------------------------------------------------
+
+
+def bands_from_threshold(threshold, medium_fraction=MEDIUM_CUTOFF_FRACTION):
+    """Return (medium_cutoff, high_cutoff) for a cost-optimal threshold."""
+    if not 0 < medium_fraction < 1:
+        raise ValueError("medium_fraction must be inside (0, 1)")
+    return float(threshold) * medium_fraction, float(threshold)
+
+
+def assign_risk(prob, medium_cutoff, high_cutoff):
+    """Map probability/probabilities to Low / Medium / High risk bands.
+
+    Low below the medium cutoff, Medium up to the high cutoff, High at or
+    above it. Accepts a scalar or an array and returns the same shape.
+    """
+    arr = np.asarray(prob, dtype=float)
+    labels = np.select(
+        [arr >= high_cutoff, arr >= medium_cutoff],
+        ["High", "Medium"],
+        default="Low",
+    )
+    if arr.ndim == 0:
+        return str(labels)
+    return labels
+
+
+def save_thresholds(bands, path=THRESHOLDS_PATH):
+    """Save per-stage cutoffs plus the cost assumptions to a JSON file."""
+    payload = {
+        "cost_false_alarm": COST_FALSE_ALARM,
+        "cost_missed_late": COST_MISSED_LATE,
+        "note": "costs are assumptions in arbitrary units; only their ratio matters",
+        "stages": {
+            str(stage): {
+                "medium_cutoff": float(medium),
+                "high_cutoff": float(high),
+            }
+            for stage, (medium, high) in bands.items()
+        },
+    }
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2))
+
+
+def load_thresholds(path=THRESHOLDS_PATH):
+    """Load the saved thresholds; returns {stage_int: (medium, high)}."""
+    payload = json.loads(Path(path).read_text())
+    return {
+        int(stage): (vals["medium_cutoff"], vals["high_cutoff"])
+        for stage, vals in payload["stages"].items()
+    }

@@ -1,8 +1,13 @@
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
 
+from src.config import COST_FALSE_ALARM, COST_MISSED_LATE
 from src.scoring import (
+    assign_risk,
+    bands_from_threshold,
     CalibratedModel,
     Calibrator,
     best_threshold,
@@ -10,8 +15,10 @@ from src.scoring import (
     cost_curve,
     expected_calibration_error,
     expected_cost,
+    load_thresholds,
     plot_cost_curve,
     reliability_table,
+    save_thresholds,
 )
 from src.train import build_lgbm_pipeline
 
@@ -168,3 +175,48 @@ def test_plot_cost_curve_writes_file(tmp_path):
     out = tmp_path / "curve.png"
     plot_cost_curve(curve, best, out)
     assert out.exists() and out.stat().st_size > 0
+
+# --- risk bands ---------------------------------------------------------------
+
+
+def test_bands_from_threshold_boundaries():
+    medium, high = bands_from_threshold(0.4, medium_fraction=0.5)
+    assert medium == pytest.approx(0.2)
+    assert high == pytest.approx(0.4)
+    with pytest.raises(ValueError):
+        bands_from_threshold(0.4, medium_fraction=1.0)
+    with pytest.raises(ValueError):
+        bands_from_threshold(0.4, medium_fraction=0.0)
+
+
+def test_assign_risk_exact_boundaries():
+    assert assign_risk(0.199, 0.2, 0.4) == "Low"
+    assert assign_risk(0.2, 0.2, 0.4) == "Medium"
+    assert assign_risk(0.399, 0.2, 0.4) == "Medium"
+    assert assign_risk(0.4, 0.2, 0.4) == "High"
+
+
+def test_assign_risk_array_matches_scalar():
+    probs = np.array([0.05, 0.2, 0.35, 0.4, 0.9])
+    arr = assign_risk(probs, 0.2, 0.4)
+    for p, label in zip(probs, arr):
+        assert label == assign_risk(p, 0.2, 0.4)
+    assert list(arr) == ["Low", "Medium", "Medium", "High", "High"]
+
+
+def test_medium_always_below_high():
+    for t in (0.05, 0.18, 0.33, 0.9):
+        medium, high = bands_from_threshold(t)
+        assert medium < high
+
+
+def test_thresholds_round_trip(tmp_path):
+    bands = {1: (0.09, 0.18), 2: (0.075, 0.15)}
+    path = tmp_path / "thresholds.json"
+    save_thresholds(bands, path)
+    loaded = load_thresholds(path)
+    assert loaded[1] == pytest.approx((0.09, 0.18))
+    assert loaded[2] == pytest.approx((0.075, 0.15))
+    payload = json.loads(path.read_text())
+    assert payload["cost_false_alarm"] == COST_FALSE_ALARM
+    assert payload["cost_missed_late"] == COST_MISSED_LATE
