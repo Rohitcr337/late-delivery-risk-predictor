@@ -238,3 +238,48 @@ def test_save_and_load_lookups_round_trip(tmp_path):
 
     assert loaded_city == city_centroids
     assert loaded_state == state_centroids
+
+
+def test_distance_for_pair_matches_distance_features():
+    from src.geo import distance_for_pair
+
+    orders, order_items, customers, sellers = _distance_frames()
+    city_centroids = {"citya|SP": [-10.0, -50.0], "cityd|SP": [-11.0, -51.0]}
+    state_centroids = {"SP": [-10.5, -50.5]}
+
+    result = distance_features(
+        orders, order_items, customers, sellers, city_centroids, state_centroids
+    ).set_index("order_id")
+
+    # (seller_city, seller_state, customer_city, customer_state) per order
+    pairs = {
+        "o1": ("citya", "SP", "citya", "SP"),   # same city -> s1
+        "o2": ("cityd", "SP", "citya", "SP"),   # first item -> s2 cityd
+        "o3": (None, None, "citya", "SP"),      # no items -> unknown seller
+        "o4": (None, None, "citya", "SP"),   # no items -> unknown seller
+    }
+    for order_id, (sc, ss, cc, cs) in pairs.items():
+        dist, same_city, same_state = distance_for_pair(
+            sc, ss, cc, cs, city_centroids, state_centroids
+        )
+        row = result.loc[order_id]
+        if pd.isna(row["dist_km"]):
+            assert pd.isna(dist)
+        else:
+            assert dist == pytest.approx(row["dist_km"])
+        assert same_city == row["same_city"]
+        assert same_state == row["same_state"]
+
+
+def test_distance_for_pair_state_fallback():
+    from src.geo import distance_for_pair
+
+    # cityb is not in the city lookup -> both sides fall back to state centroid
+    city_centroids = {"citya|SP": [-10.0, -50.0]}
+    state_centroids = {"SP": [-10.5, -50.5], "RJ": [-22.9, -43.2]}
+    dist, same_city, same_state = distance_for_pair(
+        "cityb", "SP", "citya", "RJ", city_centroids, state_centroids
+    )
+    assert dist == pytest.approx(haversine_km(-10.5, -50.5, -22.9, -43.2))
+    assert same_city == 0
+    assert same_state == 0

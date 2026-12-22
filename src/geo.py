@@ -217,6 +217,50 @@ def distance_features(
     return base[DISTANCE_FEATURE_COLUMNS]
 
 
+def distance_for_pair(
+    seller_city, seller_state, customer_city, customer_state,
+    city_centroids, state_centroids,
+):
+    """Scalar version of ``distance_features`` for one seller/customer pair.
+
+    Returns ``(dist_km, same_city, same_state)`` with the same rules: each
+    side uses its city centroid and falls back to its state centroid; the
+    distance is NaN and the flags are 0 when either side has no coordinates.
+    """
+
+    def _coords(city, state):
+        key = f"{city or ''}|{state or ''}"
+        if key in city_centroids:
+            return city_centroids[key]
+        return state_centroids.get(state or "")
+
+    seller_xy = _coords(seller_city, seller_state)
+    customer_xy = _coords(customer_city, customer_state)
+    if seller_xy is None or customer_xy is None:
+        dist = np.nan
+    else:
+        dist = float(
+            haversine_km(customer_xy[0], customer_xy[1], seller_xy[0], seller_xy[1])
+        )
+
+    # pandas semantics: NaN == NaN is False, so require real values on both
+    # sides before comparing (missing input arrives as None).
+    same_city = int(
+        seller_city is not None
+        and customer_city is not None
+        and seller_city == customer_city
+        and seller_state is not None
+        and customer_state is not None
+        and seller_state == customer_state
+    )
+    same_state = int(
+        seller_state is not None
+        and customer_state is not None
+        and seller_state == customer_state
+    )
+    return dist, same_city, same_state
+
+
 def main():
     """Build the lookups from the raw tables and save them to data/processed/."""
     from src.data import load_all
