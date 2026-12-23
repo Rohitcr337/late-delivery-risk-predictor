@@ -279,3 +279,95 @@ def test_predict_stage2_not_ready_503():
     with TestClient(app) as client:
         resp = client.post("/predict/stage2", json=_order2_api())
     assert resp.status_code == 503
+
+
+# --- API contract tests -------------------------------------------------------
+
+
+def _ready_client(scorer=None):
+    scorer = scorer or _StubScorer()
+    app = create_app(scorer_loader=lambda: scorer, limits_loader=lambda: _limits())
+    return app, TestClient(app, raise_server_exceptions=False), scorer
+
+
+def test_same_order_twice_identical_both_endpoints():
+    app, client, _ = _ready_client()
+    order2 = _order2_api(seller_city="sao paulo")
+    with client:
+        a1, a2 = client.post("/predict", json=_order()), client.post("/predict", json=_order())
+        b1, b2 = client.post("/predict/stage2", json=order2), client.post("/predict/stage2", json=order2)
+    assert a1.json() == a2.json()
+    assert b1.json() == b2.json()
+
+
+def test_response_contract_keys_and_ranges():
+    app, client, _ = _ready_client()
+    with client:
+        body = client.post("/predict", json=_order()).json()
+    assert set(body) == {"probability", "risk", "reasons", "stage", "note"}
+    assert 0.0 <= body["probability"] <= 1.0
+    assert len(body["reasons"]) == 3
+    assert all(isinstance(r, str) for r in body["reasons"])
+
+
+def test_malformed_bodies_return_422_not_500():
+    app, client, _ = _ready_client()
+    with client:
+        r_text = client.post(
+            "/predict", content="this is not json",
+            headers={"Content-Type": "application/json"},
+        )
+        r_empty = client.post("/predict", content=b"")
+        r_wrong_type = client.post("/predict", json=_order(est_days="not a number"))
+    assert r_text.status_code == 422
+    assert r_empty.status_code == 422
+    assert r_wrong_type.status_code == 422
+
+
+def test_very_large_number_rejected_by_limits():
+    app, client, _ = _ready_client()
+    with client:
+        resp = client.post("/predict", json=_order(est_days=10**9))
+    assert resp.status_code == 422
+    assert any("est_days" in p for p in resp.json()["detail"])
+
+
+def test_unknown_category_and_wrong_city_readable_422():
+    app, client, _ = _ready_client()
+    with client:
+        r_cat = client.post("/predict", json=_order(category="mystery_cat"))
+        r_city = client.post(
+            "/predict",
+            json=_order(seller_state="RJ", seller_city="sao paulo"),
+        )
+    assert r_cat.status_code == 422 and "category" in str(r_cat.json()["detail"])
+    assert r_city.status_code == 422 and "state average" in str(r_city.json()["detail"])
+
+
+def test_openapi_lists_all_routes():
+    app, client, _ = _ready_client()
+    with client:
+        paths = client.get("/openapi.json").json()["paths"]
+    assert "/health" in paths
+    assert "/predict" in paths
+    assert "/predict/stage2" in paths
+
+
+def test_prediction_routes_reject_get():
+    app, client, _ = _ready_client()
+    with client:
+        assert client.get("/predict").status_code == 405
+        assert client.get("/predict/stage2").status_code == 405
+
+
+def test_scorer_error_returns_clean_500():
+    class _Boom:
+        def score(self, features, stage, top_k=3):
+            raise RuntimeError("kaboom internal detail")
+
+    app, client, _ = _ready_client(scorer=_Boom())
+    with client:
+        resp = client.post("/predict", json=_order())
+    assert resp.status_code == 500
+    assert "kaboom" not in resp.text
+    assert "Traceback" not in resp.text
