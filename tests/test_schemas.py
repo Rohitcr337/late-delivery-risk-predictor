@@ -2,8 +2,13 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from app.schemas import OrderStage1, check_against_limits, order_to_features
-from src.config import STAGE1_FEATURES
+from app.schemas import (
+    OrderStage1,
+    OrderStage2,
+    check_against_limits,
+    order_to_features,
+)
+from src.config import STAGE1_FEATURES, STAGE2_FEATURES
 
 
 def _order(**overrides):
@@ -163,3 +168,62 @@ def test_order_to_features_same_city():
     assert features["same_city"] == 1
     assert features["same_state"] == 1
     assert features["dist_km"] == pytest.approx(0.0)
+
+
+def _order2(**overrides):
+    base = {
+        "est_days": 20.0,
+        "n_items": 2,
+        "n_sellers": 1,
+        "total_price": 100.0,
+        "total_freight": 15.0,
+        "seller_state": "SP",
+        "customer_state": "SP",
+        "purchase_month": 6,
+        "purchase_weekday": 2,
+        "purchase_hour": 10,
+        "carrier_days": 3.0,
+        "approve_hours": 12.0,
+    }
+    base.update(overrides)
+    return OrderStage2(**base)
+
+
+def test_order_stage2_requires_stage2_fields():
+    with pytest.raises(ValidationError):
+        _order2(carrier_days=None)
+    with pytest.raises(ValidationError):
+        _order2(approve_hours=None)
+    order = _order2()
+    assert order.carrier_days == 3.0
+    assert order.approve_hours == 12.0
+
+
+def test_order_stage2_rejects_negative_and_extra():
+    with pytest.raises(ValidationError):
+        _order2(carrier_days=-1.0)
+    with pytest.raises(ValidationError):
+        _order2(approve_hours=-0.5)
+    with pytest.raises(ValidationError):
+        _order2(review_score=5)
+
+
+def test_stage2_limits_check_covers_new_fields():
+    limits = _limits()
+    limits["ranges"]["carrier_days"] = {"min": 0.5, "max": 10.0}
+    limits["ranges"]["approve_hours"] = {"min": 0.0, "max": 100.0}
+    assert check_against_limits(_order2(carrier_days=3.0), limits) == []
+    problems = check_against_limits(_order2(carrier_days=50.0), limits)
+    assert any("carrier_days" in p for p in problems)
+    # a Stage 1 order has no carrier_days attribute -> nothing to check
+    assert check_against_limits(_order(), limits) == []
+
+
+def test_order_to_features_stage2_keys():
+    order = _order2(seller_city="sao paulo")
+    city_c, state_c = _centroids()
+    features = order_to_features(order, city_c, state_c)
+    assert set(features) == set(STAGE2_FEATURES)
+    assert features["carrier_days"] == 3.0
+    assert features["approve_hours"] == 12.0
+    assert "seller_city" not in features

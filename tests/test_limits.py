@@ -15,6 +15,8 @@ def _train_frame():
             "seller_state": ["SP", "SP", "RJ"],
             "customer_state": ["SP", "RJ", "SP"],
             "payment_type": ["credit_card", "boleto", "credit_card"],
+            "carrier_days": [1.0, 5.0, 10.0],
+            "approve_hours": [0.5, 2.0, 4.0],
         }
     )
 
@@ -53,6 +55,16 @@ def test_build_limits_state_cities_from_centroid_keys():
         "SP": ["sao paulo"],
         "RJ": ["rio de janeiro"],
     }
+
+
+def test_build_limits_stage2_ranges():
+    limits = build_limits(_train_frame(), _centroids())
+    # carrier_days 1..10 span 9 -> 0.1..10.9
+    assert limits["ranges"]["carrier_days"]["min"] == pytest.approx(0.1)
+    assert limits["ranges"]["carrier_days"]["max"] == pytest.approx(10.9)
+    # approve_hours 0.5..4 span 3.5 -> 0.15..4.35
+    assert limits["ranges"]["approve_hours"]["min"] == pytest.approx(0.15)
+    assert limits["ranges"]["approve_hours"]["max"] == pytest.approx(4.35)
 
 
 def test_build_limits_skips_all_nan_column():

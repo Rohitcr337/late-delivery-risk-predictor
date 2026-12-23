@@ -26,6 +26,9 @@ LIMITED_NUMERIC = [
     "mean_photos",
     "installments",
     "ship_limit_days",
+    # Stage 2-only inputs: checked only when present (Stage 2 orders).
+    "carrier_days",
+    "approve_hours",
 ]
 
 LIMITED_CATEGORICAL = ["category", "seller_state", "customer_state", "payment_type"]

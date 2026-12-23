@@ -5,7 +5,12 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException
 
-from app.schemas import OrderStage1, check_against_limits, order_to_features
+from app.schemas import (
+    OrderStage1,
+    OrderStage2,
+    check_against_limits,
+    order_to_features,
+)
 from src.config import API_NOTE
 from src.scoring import load_scorer
 
@@ -72,22 +77,29 @@ def create_app(scorer_loader=None, limits_loader=None):
 
     app.get_scorer = get_scorer
 
-    @app.post("/predict")
-    def predict(order: OrderStage1, scorer=Depends(get_scorer)):
+    def _predict(order, stage, scorer):
         problems = check_against_limits(order, app.state.limits)
         if problems:
             raise HTTPException(status_code=422, detail=problems)
         features = order_to_features(
             order, app.state.city_centroids, app.state.state_centroids
         )
-        result = scorer.score(features, 1)
+        result = scorer.score(features, stage)
         return {
             "probability": round(float(result["probability"]), 4),
             "risk": result["risk"],
             "reasons": result["reasons"],
-            "stage": 1,
+            "stage": stage,
             "note": API_NOTE,
         }
+
+    @app.post("/predict")
+    def predict(order: OrderStage1, scorer=Depends(get_scorer)):
+        return _predict(order, 1, scorer)
+
+    @app.post("/predict/stage2")
+    def predict_stage2(order: OrderStage2, scorer=Depends(get_scorer)):
+        return _predict(order, 2, scorer)
 
     return app
 

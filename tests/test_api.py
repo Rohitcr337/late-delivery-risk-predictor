@@ -3,7 +3,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.api import create_app
-from src.config import STAGE1_FEATURES
+from src.config import STAGE1_FEATURES, STAGE2_FEATURES
 
 
 class _StubScorer:
@@ -209,3 +209,73 @@ def test_predict_missing_required_field_422():
     with TestClient(app) as client:
         resp = client.post("/predict", json=order)
     assert resp.status_code == 422
+
+
+def _order2_api(**overrides):
+    base = {"carrier_days": 3.0, "approve_hours": 12.0}
+    base.update(overrides)
+    return _order(**base)
+
+
+def test_predict_stage2_valid_order():
+    scorer = _StubScorer()
+    app = create_app(scorer_loader=lambda: scorer, limits_loader=lambda: _limits())
+    with TestClient(app) as client:
+        resp = client.post("/predict/stage2", json=_order2_api())
+    assert resp.status_code == 200
+    body = resp.json()
+    assert set(body) == {"probability", "risk", "reasons", "stage", "note"}
+    assert body["stage"] == 2
+    features, stage = scorer.calls[0]
+    assert stage == 2
+    assert set(features) == set(STAGE2_FEATURES)
+    assert features["carrier_days"] == 3.0
+    assert features["approve_hours"] == 12.0
+
+
+def test_predict_stage2_missing_carrier_days_422():
+    app = create_app(
+        scorer_loader=lambda: _StubScorer(), limits_loader=lambda: _limits()
+    )
+    with TestClient(app) as client:
+        resp = client.post("/predict/stage2", json=_order(approve_hours=12.0))
+    assert resp.status_code == 422
+
+
+def test_predict_stage2_negative_approve_hours_422():
+    app = create_app(
+        scorer_loader=lambda: _StubScorer(), limits_loader=lambda: _limits()
+    )
+    with TestClient(app) as client:
+        resp = client.post(
+            "/predict/stage2", json=_order2_api(approve_hours=-1.0)
+        )
+    assert resp.status_code == 422
+
+
+def test_predict_stage2_carrier_days_outside_limits_422():
+    limits = _limits()
+    lim, city, state = limits
+    lim = dict(lim)
+    lim["ranges"] = dict(lim["ranges"])
+    lim["ranges"]["carrier_days"] = {"min": 0.0, "max": 10.0}
+    app = create_app(
+        scorer_loader=lambda: _StubScorer(),
+        limits_loader=lambda: (lim, city, state),
+    )
+    with TestClient(app) as client:
+        resp = client.post(
+            "/predict/stage2", json=_order2_api(carrier_days=50.0)
+        )
+    assert resp.status_code == 422
+    assert any("carrier_days" in p for p in resp.json()["detail"])
+
+
+def test_predict_stage2_not_ready_503():
+    def missing():
+        raise FileNotFoundError("models/stage2_calibrated.joblib")
+
+    app = create_app(scorer_loader=missing, limits_loader=lambda: _limits())
+    with TestClient(app) as client:
+        resp = client.post("/predict/stage2", json=_order2_api())
+    assert resp.status_code == 503

@@ -4,7 +4,7 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from src.config import STAGE1_FEATURES
+from src.config import STAGE1_FEATURES, STAGE2_FEATURES
 from src.geo import distance_for_pair
 
 _DISTANCE_FIELDS = {"dist_km", "same_city", "same_state"}
@@ -42,6 +42,13 @@ class OrderStage1(BaseModel):
         if self.n_sellers > self.n_items:
             raise ValueError("n_sellers cannot exceed n_items")
         return self
+
+
+class OrderStage2(OrderStage1):
+    """Stage 1 fields plus the two post-handoff delays."""
+
+    carrier_days: float = Field(ge=0)
+    approve_hours: float = Field(ge=0)
 
 
 def check_against_limits(order, limits):
@@ -83,10 +90,18 @@ def check_against_limits(order, limits):
 
 
 def order_to_features(order, city_centroids, state_centroids):
-    """Assemble the exact STAGE1_FEATURES dict for the scorer."""
+    """Assemble the exact feature dict for the scorer.
+
+    Stage 2 orders (``OrderStage2``) get the STAGE2_FEATURES keys, everything
+    else gets STAGE1_FEATURES. City fields are used only for the distance
+    triple and are never model inputs.
+    """
+    stage_features = (
+        STAGE2_FEATURES if isinstance(order, OrderStage2) else STAGE1_FEATURES
+    )
     features = {
         name: getattr(order, name)
-        for name in STAGE1_FEATURES
+        for name in stage_features
         if name not in _DISTANCE_FIELDS
     }
     dist, same_city, same_state = distance_for_pair(
