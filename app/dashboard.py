@@ -13,7 +13,7 @@ if str(_ROOT) not in sys.path:
 import streamlit as st
 
 from app import client as api_client
-from app.ui.components import brand_bar, card
+from app.ui.components import brand_bar, card, result_card
 from app.ui.theme import build_css, get_palette, initial_theme, next_theme
 
 APP_TITLE = "Two-Stage Delivery Delay Risk Scoring System"
@@ -129,6 +129,8 @@ _FIELD_LABELS = {
     "purchase_hour": "Purchase hour",
     "ship_limit_days": "Shipping limit days",
     "installments": "Installments",
+    "carrier_days": "Days to carrier handoff",
+    "approve_hours": "Hours to approval",
 }
 
 
@@ -163,10 +165,16 @@ def _reset_form() -> None:
         key = _widget_key(field)
         if key in st.session_state:
             del st.session_state[key]
+    for extra_key in ("stage2_toggle", "stage2_carrier_days", "stage2_approve_hours"):
+        if extra_key in st.session_state:
+            del st.session_state[extra_key]
     st.session_state["score_submitted"] = False
     st.session_state["stage1_result"] = None
     st.session_state["stage1_error"] = None
     st.session_state["stage1_payload"] = None
+    st.session_state["stage2_result"] = None
+    st.session_state["stage2_error"] = None
+    st.session_state["stage2_payload"] = None
 
 
 def _field_error(message: Optional[str]) -> None:
@@ -254,6 +262,196 @@ def build_stage1_payload(values: dict[str, Any]) -> dict[str, Any]:
         else:
             payload[field] = val
     return payload
+
+
+def validate_stage2_values(
+    carrier_days: Any,
+    approve_hours: Any,
+    ranges: dict[str, dict[str, float]],
+) -> dict[str, str]:
+    """Return ``{field: message}`` for missing or out-of-range Stage 2 inputs."""
+    errors: dict[str, str] = {}
+    for field, val in (
+        ("carrier_days", carrier_days),
+        ("approve_hours", approve_hours),
+    ):
+        if val is None or val == "":
+            errors[field] = f"{_FIELD_LABELS[field]} is required."
+            continue
+        bounds = ranges.get(field)
+        if bounds:
+            lo = float(bounds["min"])
+            hi = float(bounds["max"])
+            if float(val) < lo or float(val) > hi:
+                errors[field] = f"Enter a value between {lo:.2f} and {hi:.2f}."
+    return errors
+
+
+def _api_error_html(error: dict[str, Any]) -> str:
+    if error.get("type") == "unreachable":
+        return card(
+            "<h3>API unreachable</h3>"
+            '<p class="dr-empty">Start the FastAPI scoring service before scoring orders:</p>'
+            '<div class="dr-code">python -m uvicorn app.api:app --port 8000</div>'
+            '<p class="dr-api-note">If the API runs at another address, set the '
+            "API_URL environment variable before launching the dashboard.</p>"
+        )
+    status = error.get("status", "error")
+    problems = error.get("problems") or ["The API returned an unexpected error."]
+    items = "".join(f"<li>{html.escape(str(p))}</li>" for p in problems)
+    return card(
+        f"<h3>Could not score order (HTTP {html.escape(str(status))})</h3>"
+        f"<ul>{items}</ul>"
+    )
+
+
+def _render_results_panel(meta: dict[str, Any]) -> None:
+    ranges = meta.get("ranges", {})
+    cutoffs = meta.get("cutoffs", {})
+    stage1_result = st.session_state.get("stage1_result")
+    stage1_error = st.session_state.get("stage1_error")
+    stage1_payload = st.session_state.get("stage1_payload")
+
+    st.markdown("<h3>Risk assessment</h3>", unsafe_allow_html=True)
+
+    if stage1_error:
+        st.markdown(
+            f'<div aria-live="polite">{_api_error_html(stage1_error)}</div>',
+            unsafe_allow_html=True,
+        )
+        return
+
+    if not stage1_result or not stage1_payload:
+        st.markdown(
+            '<div aria-live="polite">'
+            + card(
+                '<p class="dr-empty">Complete the order details and select '
+                "Score order to see the Stage 1 risk assessment.</p>"
+            )
+            + "</div>",
+            unsafe_allow_html=True,
+        )
+        return
+
+    stage1_cutoffs = cutoffs.get("1", {"medium": 0.0, "high": 0.0})
+    stage1_html = result_card(
+        "At purchase",
+        "Stage 1 — purchase-time features",
+        stage1_result,
+        stage1_cutoffs,
+    )
+    st.markdown(
+        f'<div aria-live="polite">{stage1_html}</div>',
+        unsafe_allow_html=True,
+    )
+
+    show_stage2 = st.toggle(
+        "Add carrier handoff data",
+        value=False,
+        key="stage2_toggle",
+    )
+
+    if show_stage2:
+        h1, h2 = st.columns(2)
+        with h1:
+            lo, hi = _range_bounds(ranges, "carrier_days")
+            carrier_days = st.number_input(
+                "Days to carrier handoff",
+                min_value=lo,
+                max_value=hi,
+                value=None,
+                step=0.5,
+                format="%.1f",
+                key="stage2_carrier_days",
+            )
+            carrier_err_slot = st.empty()
+        with h2:
+            lo, hi = _range_bounds(ranges, "approve_hours")
+            approve_hours = st.number_input(
+                "Hours to approval",
+                min_value=lo,
+                max_value=hi,
+                value=None,
+                step=0.5,
+                format="%.1f",
+                key="stage2_approve_hours",
+            )
+            approve_err_slot = st.empty()
+
+        s2_errors = validate_stage2_values(carrier_days, approve_hours, ranges)
+        any_entered = carrier_days is not None or approve_hours is not None
+        if any_entered:
+            if "carrier_days" in s2_errors:
+                with carrier_err_slot:
+                    _field_error(s2_errors["carrier_days"])
+            if "approve_hours" in s2_errors:
+                with approve_err_slot:
+                    _field_error(s2_errors["approve_hours"])
+
+        if not s2_errors:
+            stage2_payload = dict(stage1_payload)
+            stage2_payload["carrier_days"] = float(carrier_days)
+            stage2_payload["approve_hours"] = float(approve_hours)
+
+            if st.session_state.get("stage2_payload") != stage2_payload:
+                st.session_state["stage2_payload"] = stage2_payload
+                try:
+                    with st.spinner("Updating Stage 2 risk..."):
+                        s2_result = api_client.predict_stage2(stage2_payload)
+                    st.session_state["stage2_result"] = s2_result
+                    st.session_state["stage2_error"] = None
+                except api_client.ApiUnreachable as exc:
+                    st.session_state["stage2_result"] = None
+                    st.session_state["stage2_error"] = {
+                        "type": "unreachable",
+                        "problems": [str(exc)],
+                    }
+                except api_client.ApiError as exc:
+                    st.session_state["stage2_result"] = None
+                    st.session_state["stage2_error"] = {
+                        "type": "api_error",
+                        "status": exc.status,
+                        "problems": exc.problems,
+                    }
+
+            stage2_error = st.session_state.get("stage2_error")
+            stage2_result = st.session_state.get("stage2_result")
+            if stage2_error:
+                st.markdown(
+                    f'<div aria-live="polite">{_api_error_html(stage2_error)}</div>',
+                    unsafe_allow_html=True,
+                )
+            elif stage2_result:
+                stage2_cutoffs = cutoffs.get("2", {"medium": 0.0, "high": 0.0})
+                stage2_html = result_card(
+                    "After carrier handoff",
+                    "Stage 2 — includes handoff and approval delays",
+                    stage2_result,
+                    stage2_cutoffs,
+                    previous_probability=float(stage1_result["probability"]),
+                )
+                st.markdown(
+                    f'<div aria-live="polite">{stage2_html}</div>',
+                    unsafe_allow_html=True,
+                )
+        else:
+            st.session_state["stage2_payload"] = None
+            st.session_state["stage2_result"] = None
+            st.session_state["stage2_error"] = None
+            st.caption(
+                "Enter both carrier handoff days and approval hours to compute Stage 2 risk."
+            )
+    else:
+        st.session_state["stage2_payload"] = None
+        st.session_state["stage2_result"] = None
+        st.session_state["stage2_error"] = None
+
+    note = stage1_result.get("note") or meta.get("note", "")
+    if note:
+        st.markdown(
+            f'<p class="dr-api-note">{html.escape(str(note))}</p>',
+            unsafe_allow_html=True,
+        )
 
 
 def _render_unreachable_panel() -> None:
@@ -611,14 +809,7 @@ def _render_score_form(meta: dict[str, Any]) -> None:
                 }
 
     with col_panel:
-        st.markdown("<h3>Risk assessment</h3>", unsafe_allow_html=True)
-        st.markdown(
-            card(
-                '<p class="dr-empty">Complete the order details and select '
-                "Score order to submit a request.</p>"
-            ),
-            unsafe_allow_html=True,
-        )
+        _render_results_panel(meta)
 
 
 def _render_score_tab() -> None:

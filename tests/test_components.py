@@ -6,6 +6,7 @@ from app.ui.components import (
     logo_svg,
     prob_bar,
     reason_list,
+    result_card,
     risk_chip,
     stat_card,
 )
@@ -87,3 +88,70 @@ def test_stat_card_renders_fields():
     assert "Orders scored" in out
     assert "14" in out
     assert "Sample batch" in out
+
+
+def test_result_card_all_risk_labels_and_formatting():
+    cutoffs = {"medium": 0.09, "high": 0.18}
+    for label, prob, expected_pct, cls in (
+        ("Low", 0.042, "4.2%", "dr-chip-low"),
+        ("Medium", 0.136, "13.6%", "dr-chip-medium"),
+        ("High", 0.254, "25.4%", "dr-chip-high"),
+    ):
+        resp = {
+            "probability": prob,
+            "risk": label,
+            "reasons": [
+                "short window (raises risk)",
+                "local route (lowers risk)",
+                "baseline context",
+            ],
+        }
+        out = result_card("At purchase", "Stage 1", resp, cutoffs)
+        assert label in out
+        assert cls in out
+        assert "<svg" in out
+        assert expected_pct in out
+        assert "short window" in out
+        assert "(raises risk)" not in out
+        assert "dr-reason-up" in out
+        assert "local route" in out
+        assert "(lowers risk)" not in out
+        assert "dr-reason-down" in out
+        assert "baseline context" in out
+        assert "dr-reason-neutral" in out
+        assert "pp vs Stage 1" not in out
+
+
+def test_result_card_delta_signs_and_escaping():
+    cutoffs = {"medium": 0.075, "high": 0.15}
+    evil = "<script>alert(1)</script>"
+    up = result_card(
+        evil,
+        evil,
+        {"probability": 0.184, "risk": "High", "reasons": [f"{evil} (raises risk)"]},
+        cutoffs,
+        previous_probability=0.142,
+    )
+    assert "+4.2 pp vs Stage 1" in up
+    assert "dr-delta-up" in up
+    assert "<script>" not in up
+    assert "&lt;script&gt;" in up
+
+    down = result_card(
+        "After carrier handoff",
+        "Stage 2",
+        {"probability": 0.132, "risk": "Medium", "reasons": []},
+        cutoffs,
+        previous_probability=0.142,
+    )
+    assert "-1.0 pp vs Stage 1" in down
+    assert "dr-delta-down" in down
+
+    flat = result_card(
+        "After carrier handoff",
+        "Stage 2",
+        {"probability": 0.142, "risk": "Medium", "reasons": []},
+        cutoffs,
+        previous_probability=0.142,
+    )
+    assert "0.0 pp vs Stage 1" in flat

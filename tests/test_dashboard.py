@@ -236,3 +236,108 @@ def test_valid_submit_sends_exact_stage1_payload_and_reset_clears():
         assert at.session_state["score_submitted"] is False
         assert at.number_input(key="score_total_price").value is None
         assert at.selectbox(key="score_seller_state").value is None
+
+
+def _stub_stage2_response():
+    return {
+        "probability": 0.194,
+        "risk": "High",
+        "reasons": [
+            "slow carrier handoff (raises risk)",
+            "long distance (raises risk)",
+            "same state route (lowers risk)",
+        ],
+        "stage": 2,
+        "note": "Predicted risk from order details, not live tracking.",
+    }
+
+
+def _fill_valid_stage1(at):
+    at.number_input(key="score_total_price").set_value(120.5)
+    at.number_input(key="score_total_freight").set_value(18.25)
+    at.number_input(key="score_n_items").set_value(2)
+    at.number_input(key="score_n_sellers").set_value(1)
+    at.selectbox(key="score_seller_state").set_value("SP").run()
+    at.selectbox(key="score_customer_state").set_value("RJ").run()
+    at.number_input(key="score_est_days").set_value(15.0)
+    at.selectbox(key="score_purchase_month").set_value("November")
+    at.selectbox(key="score_purchase_weekday").set_value("Friday")
+    at.selectbox(key="score_purchase_hour").set_value(14)
+
+
+def test_results_panel_stage1_and_stage2_toggle():
+    s1_calls = []
+    s2_calls = []
+    st.cache_data.clear()
+    with (
+        patch.object(api_client, "get_meta", return_value=_stub_meta()),
+        patch.object(
+            api_client,
+            "predict_stage1",
+            side_effect=lambda p: s1_calls.append(dict(p)) or _stub_stage1_response(),
+        ),
+        patch.object(
+            api_client,
+            "predict_stage2",
+            side_effect=lambda p: s2_calls.append(dict(p)) or _stub_stage2_response(),
+        ),
+    ):
+        at = AppTest.from_file(APP_PATH, default_timeout=10).run()
+        _fill_valid_stage1(at)
+        at.button(key="score_submit").click().run()
+        assert not at.exception
+        assert len(s1_calls) == 1
+        assert "carrier_days" not in s1_calls[0]
+        assert "approve_hours" not in s1_calls[0]
+        assert not s2_calls
+
+        md_text = " ".join(m.value for m in at.markdown)
+        assert "At purchase" in md_text
+        assert "14.2%" in md_text
+        assert "aria-live=\"polite\"" in md_text
+        assert "Predicted risk from order details, not live tracking." in md_text
+        assert "After carrier handoff" not in md_text
+
+        # Toggle Stage 2 on, enter only one field -> Stage 2 not called yet
+        at.toggle(key="stage2_toggle").set_value(True).run()
+        assert not s2_calls
+        at.number_input(key="stage2_carrier_days").set_value(4.5).run()
+        assert not s2_calls
+
+        # Enter second field -> Stage 2 called and rendered
+        at.number_input(key="stage2_approve_hours").set_value(12.0).run()
+        assert not at.exception
+        assert len(s2_calls) == 1
+        assert s2_calls[0]["carrier_days"] == 4.5
+        assert s2_calls[0]["approve_hours"] == 12.0
+        md_text = " ".join(m.value for m in at.markdown)
+        assert "After carrier handoff" in md_text
+        assert "19.4%" in md_text
+        assert "+5.2 pp vs Stage 1" in md_text
+
+        # Toggle off -> hides Stage 2
+        at.toggle(key="stage2_toggle").set_value(False).run()
+        md_text = " ".join(m.value for m in at.markdown)
+        assert "After carrier handoff" not in md_text
+
+
+def test_api_error_shows_problems_panel():
+    st.cache_data.clear()
+    with (
+        patch.object(api_client, "get_meta", return_value=_stub_meta()),
+        patch.object(
+            api_client,
+            "predict_stage1",
+            side_effect=api_client.ApiError(
+                422, ["est_days is outside the expected range", "unknown category"]
+            ),
+        ),
+    ):
+        at = AppTest.from_file(APP_PATH, default_timeout=10).run()
+        _fill_valid_stage1(at)
+        at.button(key="score_submit").click().run()
+        assert not at.exception
+        md_text = " ".join(m.value for m in at.markdown)
+        assert "HTTP 422" in md_text
+        assert "est_days is outside the expected range" in md_text
+        assert "unknown category" in md_text

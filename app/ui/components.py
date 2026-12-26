@@ -207,3 +207,57 @@ def card(inner_html: str, extra_class: str = "") -> str:
     """Wrap trusted component HTML in a styled card container."""
     cls = "dr-card" if not extra_class else f"dr-card {html.escape(extra_class)}"
     return f'<div class="{cls}">{inner_html}</div>'
+
+
+def _extract_cutoffs(cutoffs: dict | tuple | list) -> tuple[float, float]:
+    if isinstance(cutoffs, dict):
+        return float(cutoffs["medium"]), float(cutoffs["high"])
+    return float(cutoffs[0]), float(cutoffs[1])
+
+
+def result_card(
+    stage_title: str,
+    subtitle: str,
+    response: dict,
+    cutoffs: dict | tuple | list,
+    previous_probability: float | None = None,
+) -> str:
+    """Return escaped HTML for a Stage 1 or Stage 2 risk assessment card."""
+    prob = float(response.get("probability", 0.0))
+    risk = str(response.get("risk", "Unknown"))
+    reasons = response.get("reasons") or []
+    med_cutoff, high_cutoff = _extract_cutoffs(cutoffs)
+
+    delta_html = ""
+    if previous_probability is not None:
+        delta_pp = (prob - float(previous_probability)) * 100.0
+        # Avoid "-0.0 pp"
+        if abs(delta_pp) < 0.05:
+            delta_pp = 0.0
+            delta_cls = "dr-delta"
+            delta_text = "0.0 pp vs Stage 1"
+        elif delta_pp > 0:
+            delta_cls = "dr-delta dr-delta-up"
+            delta_text = f"+{delta_pp:.1f} pp vs Stage 1"
+        else:
+            delta_cls = "dr-delta dr-delta-down"
+            delta_text = f"{delta_pp:.1f} pp vs Stage 1"
+        delta_html = f'<span class="{delta_cls}">{html.escape(delta_text)}</span>'
+
+    inner = (
+        '<div class="dr-result-header">'
+        "<div>"
+        f'<p class="dr-stage-title">{html.escape(str(stage_title))}</p>'
+        f'<p class="dr-stage-sub">{html.escape(str(subtitle))}</p>'
+        "</div>"
+        f"{risk_chip(risk)}"
+        "</div>"
+        '<div class="dr-prob-row">'
+        f'<span class="dr-prob-value">{prob * 100:.1f}%</span>'
+        f"{delta_html}"
+        "</div>"
+        f"{prob_bar(prob, med_cutoff, high_cutoff)}"
+        '<p class="dr-reasons-title">Top reasons</p>'
+        f"{reason_list(reasons)}"
+    )
+    return card(inner)
