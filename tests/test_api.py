@@ -7,8 +7,9 @@ from src.config import STAGE1_FEATURES, STAGE2_FEATURES
 
 
 class _StubScorer:
-    def __init__(self):
+    def __init__(self, thresholds=None):
         self.calls = []
+        self.thresholds = {1: (0.09, 0.18), 2: (0.12, 0.24)} if thresholds is None else thresholds
 
     def score(self, features, stage, top_k=3):
         self.calls.append((dict(features), stage))
@@ -349,8 +350,58 @@ def test_openapi_lists_all_routes():
     with client:
         paths = client.get("/openapi.json").json()["paths"]
     assert "/health" in paths
+    assert "/meta" in paths
     assert "/predict" in paths
     assert "/predict/stage2" in paths
+
+
+def test_meta_returns_expected_keys_and_cutoffs():
+    limits, city, state = _limits()
+    limits = dict(limits)
+    limits["ranges"] = {
+        "est_days": {"min": 1.0, "max": 60.0},
+        "carrier_days": {"min": 0.0, "max": 20.0},
+        "approve_hours": {"min": 0.0, "max": 72.0},
+    }
+    scorer = _StubScorer(thresholds={1: (0.08, 0.16), 2: (0.11, 0.22)})
+    app = create_app(
+        scorer_loader=lambda: scorer,
+        limits_loader=lambda: (limits, city, state),
+    )
+    with TestClient(app) as client:
+        resp = client.get("/meta")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert set(body) == {
+        "states",
+        "cities_by_state",
+        "categories",
+        "payment_types",
+        "ranges",
+        "cutoffs",
+        "note",
+    }
+    assert body["states"] == ["RJ", "SP"]
+    assert body["cities_by_state"]["SP"] == ["sao paulo"]
+    assert body["categories"] == ["cat_a"]
+    assert body["payment_types"] == ["credit_card"]
+    assert "carrier_days" in body["ranges"]
+    assert "approve_hours" in body["ranges"]
+    assert body["cutoffs"] == {
+        "1": {"medium": 0.08, "high": 0.16},
+        "2": {"medium": 0.11, "high": 0.22},
+    }
+    assert body["note"]
+
+
+def test_meta_not_ready_503():
+    def missing():
+        raise FileNotFoundError("models/limits.json")
+
+    app = create_app(scorer_loader=lambda: _StubScorer(), limits_loader=missing)
+    with TestClient(app) as client:
+        resp = client.get("/meta")
+    assert resp.status_code == 503
 
 
 def test_prediction_routes_reject_get():

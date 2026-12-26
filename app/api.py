@@ -77,6 +77,35 @@ def create_app(scorer_loader=None, limits_loader=None):
 
     app.get_scorer = get_scorer
 
+    @app.get("/meta")
+    def meta(scorer=Depends(get_scorer)):
+        limits = app.state.limits or {}
+        allowed = limits.get("allowed", {})
+        state_cities = limits.get("state_cities", {})
+        states = sorted(
+            set(allowed.get("seller_state", []))
+            | set(allowed.get("customer_state", []))
+        )
+        thresholds = getattr(scorer, "thresholds", None)
+        if not thresholds:
+            raise HTTPException(status_code=503, detail=_MISSING_HINT)
+        cutoffs = {
+            str(stage): {
+                "medium": float(vals[0]),
+                "high": float(vals[1]),
+            }
+            for stage, vals in thresholds.items()
+        }
+        return {
+            "states": states,
+            "cities_by_state": state_cities,
+            "categories": list(allowed.get("category", [])),
+            "payment_types": list(allowed.get("payment_type", [])),
+            "ranges": dict(limits.get("ranges", {})),
+            "cutoffs": cutoffs,
+            "note": API_NOTE,
+        }
+
     def _predict(order, stage, scorer):
         problems = check_against_limits(order, app.state.limits)
         if problems:

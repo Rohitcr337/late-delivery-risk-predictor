@@ -1,7 +1,10 @@
 """Streamlit operations dashboard for the Two-Stage Delivery Delay Risk Scorer."""
 
+import html
+import math
 import sys
 from pathlib import Path
+from typing import Any, Optional
 
 _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
@@ -9,6 +12,7 @@ if str(_ROOT) not in sys.path:
 
 import streamlit as st
 
+from app import client as api_client
 from app.ui.components import brand_bar, card
 from app.ui.theme import build_css, get_palette, initial_theme, next_theme
 
@@ -17,6 +21,119 @@ FOOTER_TEXT = (
     "Model trained offline on the Olist public dataset. "
     "Predicted risk, not live tracking."
 )
+STATE_AVERAGE_OPTION = "Use state average"
+NOT_SPECIFIED_OPTION = "Not specified"
+SELECT_PLACEHOLDER = "Select..."
+
+MONTH_NAMES = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+]
+WEEKDAY_NAMES = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+]
+
+REQUIRED_STAGE1_FIELDS = (
+    "est_days",
+    "n_items",
+    "n_sellers",
+    "total_price",
+    "total_freight",
+    "seller_state",
+    "customer_state",
+    "purchase_month",
+    "purchase_weekday",
+    "purchase_hour",
+)
+
+INT_FIELDS = {
+    "n_items",
+    "n_sellers",
+    "installments",
+    "purchase_month",
+    "purchase_weekday",
+    "purchase_hour",
+}
+
+FORM_FIELD_KEYS = (
+    "category",
+    "total_price",
+    "total_freight",
+    "total_weight_g",
+    "total_volume_cm3",
+    "n_items",
+    "n_sellers",
+    "seller_state",
+    "seller_city",
+    "customer_state",
+    "customer_city",
+    "est_days",
+    "purchase_month",
+    "purchase_weekday",
+    "purchase_hour",
+    "ship_limit_days",
+    "payment_type",
+    "installments",
+)
+
+STAGE1_SCHEMA_FIELDS = (
+    "est_days",
+    "n_items",
+    "n_sellers",
+    "total_price",
+    "total_freight",
+    "seller_state",
+    "customer_state",
+    "purchase_month",
+    "purchase_weekday",
+    "purchase_hour",
+    "total_weight_g",
+    "total_volume_cm3",
+    "category",
+    "mean_photos",
+    "seller_city",
+    "customer_city",
+    "payment_type",
+    "installments",
+    "ship_limit_days",
+)
+
+_FIELD_LABELS = {
+    "est_days": "Estimated delivery days",
+    "n_items": "Item count",
+    "n_sellers": "Seller count",
+    "total_price": "Total price",
+    "total_freight": "Total freight",
+    "total_weight_g": "Total weight (g)",
+    "total_volume_cm3": "Total volume (cm3)",
+    "seller_state": "Seller state",
+    "customer_state": "Customer state",
+    "purchase_month": "Purchase month",
+    "purchase_weekday": "Purchase weekday",
+    "purchase_hour": "Purchase hour",
+    "ship_limit_days": "Shipping limit days",
+    "installments": "Installments",
+}
+
+
+def _widget_key(field: str) -> str:
+    return f"score_{field}"
 
 
 def _get_context_theme():
@@ -34,6 +151,122 @@ def _ensure_theme() -> str:
 def _toggle_theme() -> None:
     current = st.session_state.get("theme", "light")
     st.session_state["theme"] = next_theme(current)
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _load_meta_cached() -> dict[str, Any]:
+    return api_client.get_meta()
+
+
+def _reset_form() -> None:
+    for field in FORM_FIELD_KEYS:
+        key = _widget_key(field)
+        if key in st.session_state:
+            del st.session_state[key]
+    st.session_state["score_submitted"] = False
+    st.session_state["stage1_result"] = None
+    st.session_state["stage1_error"] = None
+    st.session_state["stage1_payload"] = None
+
+
+def _field_error(message: Optional[str]) -> None:
+    if message:
+        st.markdown(
+            f'<p class="dr-field-error" role="alert">{html.escape(message)}</p>',
+            unsafe_allow_html=True,
+        )
+
+
+def _range_bounds(
+    ranges: dict[str, dict[str, float]],
+    field: str,
+    *,
+    is_int: bool = False,
+    fallback_min: float = 0.0,
+) -> tuple[Any, Optional[Any]]:
+    bounds = ranges.get(field)
+    if not bounds:
+        return (int(fallback_min) if is_int else float(fallback_min)), None
+    lo = max(fallback_min, float(bounds["min"]))
+    hi = float(bounds["max"])
+    if is_int:
+        return int(math.floor(lo)), int(math.ceil(hi))
+    return lo, hi
+
+
+def validate_stage1_values(
+    values: dict[str, Any], ranges: dict[str, dict[str, float]]
+) -> dict[str, str]:
+    """Return ``{field_name: plain_language_error}`` for invalid form values."""
+    errors: dict[str, str] = {}
+    for field in REQUIRED_STAGE1_FIELDS:
+        val = values.get(field)
+        if val is None or val == "":
+            errors[field] = f"{_FIELD_LABELS[field]} is required."
+
+    for field, bounds in ranges.items():
+        if field not in _FIELD_LABELS or field in errors:
+            continue
+        val = values.get(field)
+        if val is None or val == "":
+            continue
+        lo = float(bounds["min"])
+        hi = float(bounds["max"])
+        if float(val) < lo or float(val) > hi:
+            errors[field] = f"Enter a value between {lo:.2f} and {hi:.2f}."
+
+    n_items = values.get("n_items")
+    n_sellers = values.get("n_sellers")
+    if (
+        n_items is not None
+        and n_sellers is not None
+        and "n_sellers" not in errors
+        and int(n_sellers) > int(n_items)
+    ):
+        errors["n_sellers"] = "Seller count cannot be greater than item count."
+
+    return errors
+
+
+def build_stage1_payload(values: dict[str, Any]) -> dict[str, Any]:
+    """Build a Stage 1 request dict with exact API schema keys only."""
+    payload: dict[str, Any] = {}
+    for field in STAGE1_SCHEMA_FIELDS:
+        val = values.get(field)
+        if val is None or val == "":
+            continue
+        if field in ("category", "payment_type") and val == NOT_SPECIFIED_OPTION:
+            continue
+        if field in ("seller_city", "customer_city") and val == STATE_AVERAGE_OPTION:
+            continue
+        if field in INT_FIELDS:
+            payload[field] = int(val)
+        elif field in (
+            "est_days",
+            "total_price",
+            "total_freight",
+            "total_weight_g",
+            "total_volume_cm3",
+            "mean_photos",
+            "ship_limit_days",
+        ):
+            payload[field] = float(val)
+        else:
+            payload[field] = val
+    return payload
+
+
+def _render_unreachable_panel() -> None:
+    st.markdown(
+        card(
+            "<h3>API unreachable</h3>"
+            '<p class="dr-empty">Start the FastAPI scoring service before scoring orders:</p>'
+            '<div class="dr-code">python -m uvicorn app.api:app --port 8000</div>'
+            '<p class="dr-api-note">If the API runs at another address, set the '
+            "API_URL environment variable before launching the dashboard.</p>"
+        ),
+        unsafe_allow_html=True,
+    )
 
 
 def _render_top_bar(theme_name: str) -> None:
@@ -55,15 +288,358 @@ def _render_top_bar(theme_name: str) -> None:
             )
 
 
+def _city_options(meta: dict[str, Any], state: Optional[str]) -> list[str]:
+    if not state:
+        return [STATE_AVERAGE_OPTION]
+    cities = meta.get("cities_by_state", {}).get(state, [])
+    return [STATE_AVERAGE_OPTION] + list(cities)
+
+
+def _sync_city_key(city_key: str, options: list[str]) -> None:
+    current = st.session_state.get(city_key)
+    if current is not None and current not in options:
+        st.session_state[city_key] = STATE_AVERAGE_OPTION
+
+
+def _render_score_form(meta: dict[str, Any]) -> None:
+    ranges = meta.get("ranges", {})
+    categories = [NOT_SPECIFIED_OPTION] + list(meta.get("categories", []))
+    payment_types = [NOT_SPECIFIED_OPTION] + list(meta.get("payment_types", []))
+    states = list(meta.get("states", []))
+    submitted = bool(st.session_state.get("score_submitted", False))
+
+    col_form, col_panel = st.columns([1.25, 1.0], gap="large")
+    with col_form:
+        # --- Order ---
+        st.markdown(
+            '<div class="dr-group-title dr-group-title-first">Order</div>',
+            unsafe_allow_html=True,
+        )
+        category = st.selectbox(
+            "Category",
+            options=categories,
+            index=0,
+            key=_widget_key("category"),
+        )
+        c1, c2 = st.columns(2)
+        with c1:
+            lo, hi = _range_bounds(ranges, "total_price")
+            total_price = st.number_input(
+                "Total price *",
+                min_value=lo,
+                max_value=hi,
+                value=None,
+                step=1.0,
+                format="%.2f",
+                key=_widget_key("total_price"),
+            )
+            price_err_slot = st.empty()
+        with c2:
+            lo, hi = _range_bounds(ranges, "total_freight")
+            total_freight = st.number_input(
+                "Total freight *",
+                min_value=lo,
+                max_value=hi,
+                value=None,
+                step=1.0,
+                format="%.2f",
+                key=_widget_key("total_freight"),
+            )
+            freight_err_slot = st.empty()
+
+        c3, c4 = st.columns(2)
+        with c3:
+            lo, hi = _range_bounds(ranges, "total_weight_g")
+            total_weight_g = st.number_input(
+                "Total weight (g)",
+                min_value=lo,
+                max_value=hi,
+                value=None,
+                step=50.0,
+                format="%.0f",
+                key=_widget_key("total_weight_g"),
+            )
+            weight_err_slot = st.empty()
+        with c4:
+            lo, hi = _range_bounds(ranges, "total_volume_cm3")
+            total_volume_cm3 = st.number_input(
+                "Total volume (cm3)",
+                min_value=lo,
+                max_value=hi,
+                value=None,
+                step=100.0,
+                format="%.0f",
+                key=_widget_key("total_volume_cm3"),
+            )
+            volume_err_slot = st.empty()
+
+        c5, c6 = st.columns(2)
+        with c5:
+            lo, hi = _range_bounds(ranges, "n_items", is_int=True, fallback_min=1)
+            n_items = st.number_input(
+                "Item count *",
+                min_value=lo,
+                max_value=hi,
+                value=None,
+                step=1,
+                key=_widget_key("n_items"),
+            )
+            items_err_slot = st.empty()
+        with c6:
+            lo, hi = _range_bounds(ranges, "n_sellers", is_int=True, fallback_min=1)
+            n_sellers = st.number_input(
+                "Seller count *",
+                min_value=lo,
+                max_value=hi,
+                value=None,
+                step=1,
+                key=_widget_key("n_sellers"),
+            )
+            sellers_err_slot = st.empty()
+
+        # --- Route ---
+        st.markdown('<div class="dr-group-title">Route</div>', unsafe_allow_html=True)
+        r1, r2 = st.columns(2)
+        with r1:
+            seller_state = st.selectbox(
+                "Seller state *",
+                options=states,
+                index=None,
+                placeholder=SELECT_PLACEHOLDER,
+                key=_widget_key("seller_state"),
+            )
+            seller_state_err_slot = st.empty()
+        with r2:
+            s_city_opts = _city_options(meta, seller_state)
+            _sync_city_key(_widget_key("seller_city"), s_city_opts)
+            seller_city = st.selectbox(
+                "Seller city",
+                options=s_city_opts,
+                index=0,
+                key=_widget_key("seller_city"),
+            )
+            if seller_city == STATE_AVERAGE_OPTION:
+                st.caption("Uses the seller state average coordinates.")
+
+        r3, r4 = st.columns(2)
+        with r3:
+            customer_state = st.selectbox(
+                "Customer state *",
+                options=states,
+                index=None,
+                placeholder=SELECT_PLACEHOLDER,
+                key=_widget_key("customer_state"),
+            )
+            customer_state_err_slot = st.empty()
+        with r4:
+            c_city_opts = _city_options(meta, customer_state)
+            _sync_city_key(_widget_key("customer_city"), c_city_opts)
+            customer_city = st.selectbox(
+                "Customer city",
+                options=c_city_opts,
+                index=0,
+                key=_widget_key("customer_city"),
+            )
+            if customer_city == STATE_AVERAGE_OPTION:
+                st.caption("Uses the customer state average coordinates.")
+
+        # --- Timing ---
+        st.markdown('<div class="dr-group-title">Timing</div>', unsafe_allow_html=True)
+        t1, t2 = st.columns(2)
+        with t1:
+            lo, hi = _range_bounds(ranges, "est_days")
+            est_days = st.number_input(
+                "Estimated delivery days *",
+                min_value=lo,
+                max_value=hi,
+                value=None,
+                step=1.0,
+                format="%.1f",
+                key=_widget_key("est_days"),
+            )
+            est_days_err_slot = st.empty()
+        with t2:
+            lo, hi = _range_bounds(ranges, "ship_limit_days")
+            ship_limit_days = st.number_input(
+                "Seller shipping limit days",
+                min_value=lo,
+                max_value=hi,
+                value=None,
+                step=1.0,
+                format="%.1f",
+                key=_widget_key("ship_limit_days"),
+            )
+            ship_limit_err_slot = st.empty()
+
+        t3, t4, t5 = st.columns(3)
+        with t3:
+            month_name = st.selectbox(
+                "Purchase month *",
+                options=MONTH_NAMES,
+                index=None,
+                placeholder=SELECT_PLACEHOLDER,
+                key=_widget_key("purchase_month"),
+            )
+            month_err_slot = st.empty()
+        with t4:
+            weekday_name = st.selectbox(
+                "Purchase weekday *",
+                options=WEEKDAY_NAMES,
+                index=None,
+                placeholder=SELECT_PLACEHOLDER,
+                key=_widget_key("purchase_weekday"),
+            )
+            weekday_err_slot = st.empty()
+        with t5:
+            purchase_hour = st.selectbox(
+                "Purchase hour *",
+                options=list(range(24)),
+                index=None,
+                placeholder=SELECT_PLACEHOLDER,
+                format_func=lambda h: f"{h:02d}:00",
+                key=_widget_key("purchase_hour"),
+            )
+            hour_err_slot = st.empty()
+
+        # --- Payment ---
+        st.markdown('<div class="dr-group-title">Payment</div>', unsafe_allow_html=True)
+        p1, p2 = st.columns(2)
+        with p1:
+            payment_type = st.selectbox(
+                "Payment type",
+                options=payment_types,
+                index=0,
+                key=_widget_key("payment_type"),
+            )
+        with p2:
+            lo, hi = _range_bounds(ranges, "installments", is_int=True, fallback_min=0)
+            installments = st.number_input(
+                "Installments",
+                min_value=lo,
+                max_value=hi,
+                value=None,
+                step=1,
+                key=_widget_key("installments"),
+            )
+            installments_err_slot = st.empty()
+
+        values = {
+            "category": category,
+            "total_price": total_price,
+            "total_freight": total_freight,
+            "total_weight_g": total_weight_g,
+            "total_volume_cm3": total_volume_cm3,
+            "n_items": n_items,
+            "n_sellers": n_sellers,
+            "seller_state": seller_state,
+            "seller_city": seller_city,
+            "customer_state": customer_state,
+            "customer_city": customer_city,
+            "est_days": est_days,
+            "ship_limit_days": ship_limit_days,
+            "purchase_month": (
+                MONTH_NAMES.index(month_name) + 1 if month_name in MONTH_NAMES else None
+            ),
+            "purchase_weekday": (
+                WEEKDAY_NAMES.index(weekday_name)
+                if weekday_name in WEEKDAY_NAMES
+                else None
+            ),
+            "purchase_hour": purchase_hour,
+            "payment_type": payment_type,
+            "installments": installments,
+        }
+
+        b1, b2, _spacer = st.columns([1.2, 1.0, 2.0])
+        with b1:
+            score_clicked = st.button("Score order", type="primary", key="score_submit")
+        with b2:
+            st.button(
+                "Reset",
+                type="secondary",
+                key="score_reset",
+                on_click=_reset_form,
+            )
+
+        if score_clicked:
+            st.session_state["score_submitted"] = True
+            submitted = True
+
+        errors = validate_stage1_values(values, ranges) if submitted else {}
+
+        error_slots = {
+            "total_price": price_err_slot,
+            "total_freight": freight_err_slot,
+            "total_weight_g": weight_err_slot,
+            "total_volume_cm3": volume_err_slot,
+            "n_items": items_err_slot,
+            "n_sellers": sellers_err_slot,
+            "seller_state": seller_state_err_slot,
+            "customer_state": customer_state_err_slot,
+            "est_days": est_days_err_slot,
+            "ship_limit_days": ship_limit_err_slot,
+            "purchase_month": month_err_slot,
+            "purchase_weekday": weekday_err_slot,
+            "purchase_hour": hour_err_slot,
+            "installments": installments_err_slot,
+        }
+        for field_name, slot in error_slots.items():
+            if field_name in errors:
+                with slot:
+                    _field_error(errors[field_name])
+
+        if score_clicked and not errors:
+            payload = build_stage1_payload(values)
+            st.session_state["stage1_payload"] = payload
+            try:
+                with st.spinner("Scoring order..."):
+                    result = api_client.predict_stage1(payload)
+                st.session_state["stage1_result"] = result
+                st.session_state["stage1_error"] = None
+            except api_client.ApiUnreachable as exc:
+                st.session_state["stage1_result"] = None
+                st.session_state["stage1_error"] = {
+                    "type": "unreachable",
+                    "problems": [str(exc)],
+                }
+            except api_client.ApiError as exc:
+                st.session_state["stage1_result"] = None
+                st.session_state["stage1_error"] = {
+                    "type": "api_error",
+                    "status": exc.status,
+                    "problems": exc.problems,
+                }
+
+    with col_panel:
+        st.markdown("<h3>Risk assessment</h3>", unsafe_allow_html=True)
+        st.markdown(
+            card(
+                '<p class="dr-empty">Complete the order details and select '
+                "Score order to submit a request.</p>"
+            ),
+            unsafe_allow_html=True,
+        )
+
+
 def _render_score_tab() -> None:
     st.markdown("<h2>Score order</h2>", unsafe_allow_html=True)
-    st.markdown(
-        card(
-            '<p class="dr-empty">Enter order details to estimate late delivery risk '
-            "at purchase and after carrier handoff.</p>"
-        ),
-        unsafe_allow_html=True,
-    )
+    try:
+        with st.spinner("Loading options from API..."):
+            meta = _load_meta_cached()
+    except api_client.ApiUnreachable:
+        _render_unreachable_panel()
+        return
+    except api_client.ApiError as exc:
+        items = "".join(f"<li>{html.escape(p)}</li>" for p in exc.problems)
+        st.markdown(
+            card(
+                f"<h3>Could not load options (HTTP {exc.status})</h3>"
+                f"<ul>{items}</ul>"
+            ),
+            unsafe_allow_html=True,
+        )
+        return
+    _render_score_form(meta)
 
 
 def _render_queue_tab() -> None:

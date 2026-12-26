@@ -1,14 +1,77 @@
-"""AppTest checks for the Streamlit dashboard shell (6.1)."""
+"""AppTest checks for the Streamlit dashboard shell and Score form (6.1-6.2)."""
 
 from pathlib import Path
+from unittest.mock import patch
 
+import streamlit as st
 from streamlit.testing.v1 import AppTest
+
+from app import client as api_client
 
 APP_PATH = str(Path(__file__).resolve().parent.parent / "app" / "dashboard.py")
 
 
+def _stub_meta():
+    return {
+        "states": ["RJ", "SP"],
+        "cities_by_state": {
+            "SP": ["campinas", "sao paulo"],
+            "RJ": ["niteroi", "rio de janeiro"],
+        },
+        "categories": ["bed_bath_table", "health_beauty"],
+        "payment_types": ["boleto", "credit_card"],
+        "ranges": {
+            "est_days": {"min": 1.0, "max": 60.0},
+            "n_items": {"min": 1.0, "max": 10.0},
+            "n_sellers": {"min": 1.0, "max": 5.0},
+            "total_price": {"min": 0.0, "max": 5000.0},
+            "total_freight": {"min": 0.0, "max": 500.0},
+            "total_weight_g": {"min": 0.0, "max": 30000.0},
+            "total_volume_cm3": {"min": 0.0, "max": 200000.0},
+            "installments": {"min": 0.0, "max": 24.0},
+            "ship_limit_days": {"min": 0.0, "max": 30.0},
+            "carrier_days": {"min": 0.0, "max": 20.0},
+            "approve_hours": {"min": 0.0, "max": 96.0},
+        },
+        "cutoffs": {
+            "1": {"medium": 0.08, "high": 0.16},
+            "2": {"medium": 0.12, "high": 0.24},
+        },
+        "note": "Predicted risk from order details, not live tracking.",
+    }
+
+
+def _stub_stage1_response():
+    return {
+        "probability": 0.142,
+        "risk": "Medium",
+        "reasons": [
+            "short estimated delivery window (raises risk)",
+            "long distance (raises risk)",
+            "same state route (lowers risk)",
+        ],
+        "stage": 1,
+        "note": "Predicted risk from order details, not live tracking.",
+    }
+
+
+def _run_app(meta=None, predict_fn=None):
+    st.cache_data.clear()
+    meta_val = _stub_meta() if meta is None else meta
+    with (
+        patch.object(api_client, "get_meta", return_value=meta_val),
+        patch.object(
+            api_client,
+            "predict_stage1",
+            side_effect=predict_fn
+            or (lambda _payload: _stub_stage1_response()),
+        ),
+    ):
+        return AppTest.from_file(APP_PATH, default_timeout=10).run()
+
+
 def test_app_shell_renders_tabs_and_footer():
-    at = AppTest.from_file(APP_PATH, default_timeout=10).run()
+    at = _run_app()
     assert not at.exception
     tab_labels = [t.label for t in at.tabs]
     assert tab_labels == ["Score", "Queue", "Model"]
@@ -19,24 +82,157 @@ def test_app_shell_renders_tabs_and_footer():
 
 
 def test_theme_toggle_flips_state_and_icon():
-    at = AppTest.from_file(APP_PATH, default_timeout=10).run()
+    st.cache_data.clear()
+    with patch.object(api_client, "get_meta", return_value=_stub_meta()):
+        at = AppTest.from_file(APP_PATH, default_timeout=10).run()
+        assert not at.exception
+        initial = at.session_state["theme"]
+        assert initial in ("light", "dark")
+
+        btn = at.button(key="theme_toggle")
+        expected_before = (
+            ":material/dark_mode:" if initial == "light" else ":material/light_mode:"
+        )
+        assert btn.icon == expected_before
+
+        btn.click().run()
+        assert not at.exception
+        flipped = at.session_state["theme"]
+        assert flipped != initial
+        expected_after = (
+            ":material/dark_mode:" if flipped == "light" else ":material/light_mode:"
+        )
+        assert at.button(key="theme_toggle").icon == expected_after
+
+
+def test_form_options_and_city_filtering_follow_meta():
+    st.cache_data.clear()
+    with patch.object(api_client, "get_meta", return_value=_stub_meta()):
+        at = AppTest.from_file(APP_PATH, default_timeout=10).run()
+        assert not at.exception
+        assert at.selectbox(key="score_seller_state").options == ["RJ", "SP"]
+        assert at.selectbox(key="score_category").options == [
+            "Not specified",
+            "bed_bath_table",
+            "health_beauty",
+        ]
+        assert at.selectbox(key="score_payment_type").options == [
+            "Not specified",
+            "boleto",
+            "credit_card",
+        ]
+        assert at.selectbox(key="score_seller_city").options == ["Use state average"]
+
+        at.selectbox(key="score_seller_state").set_value("SP").run()
+        assert at.selectbox(key="score_seller_city").options == [
+            "Use state average",
+            "campinas",
+            "sao paulo",
+        ]
+        at.selectbox(key="score_seller_state").set_value("RJ").run()
+        assert at.selectbox(key="score_seller_city").options == [
+            "Use state average",
+            "niteroi",
+            "rio de janeiro",
+        ]
+
+
+def test_unreachable_api_shows_start_command():
+    st.cache_data.clear()
+    with patch.object(
+        api_client, "get_meta", side_effect=api_client.ApiUnreachable("down")
+    ):
+        at = AppTest.from_file(APP_PATH, default_timeout=10).run()
     assert not at.exception
-    initial = at.session_state["theme"]
-    assert initial in ("light", "dark")
+    all_md = " ".join(m.value for m in at.markdown)
+    assert "python -m uvicorn app.api:app --port 8000" in all_md
 
-    btn = at.button(key="theme_toggle")
-    expected_icon_before = (
-        ":material/dark_mode:" if initial == "light" else ":material/light_mode:"
-    )
-    assert btn.icon == expected_icon_before
 
-    btn.click().run()
-    assert not at.exception
-    flipped = at.session_state["theme"]
-    assert flipped != initial
+def test_validation_messages_and_seller_rule():
+    calls = []
+    st.cache_data.clear()
+    with (
+        patch.object(api_client, "get_meta", return_value=_stub_meta()),
+        patch.object(
+            api_client,
+            "predict_stage1",
+            side_effect=lambda p: calls.append(p) or _stub_stage1_response(),
+        ),
+    ):
+        at = AppTest.from_file(APP_PATH, default_timeout=10).run()
+        at.button(key="score_submit").click().run()
+        assert not at.exception
+        assert not calls
+        md_text = " ".join(m.value for m in at.markdown)
+        assert "Estimated delivery days is required." in md_text
+        assert "Item count is required." in md_text
+        assert "Seller count is required." in md_text
+        assert "Total price is required." in md_text
+        assert "Total freight is required." in md_text
+        assert "Seller state is required." in md_text
+        assert "Customer state is required." in md_text
+        assert "Purchase month is required." in md_text
+        assert "Purchase weekday is required." in md_text
+        assert "Purchase hour is required." in md_text
 
-    btn_after = at.button(key="theme_toggle")
-    expected_icon_after = (
-        ":material/dark_mode:" if flipped == "light" else ":material/light_mode:"
-    )
-    assert btn_after.icon == expected_icon_after
+        at.number_input(key="score_n_items").set_value(1).run()
+        at.number_input(key="score_n_sellers").set_value(2).run()
+        md_text = " ".join(m.value for m in at.markdown)
+        assert "Seller count cannot be greater than item count." in md_text
+
+
+def test_valid_submit_sends_exact_stage1_payload_and_reset_clears():
+    calls = []
+    st.cache_data.clear()
+    with (
+        patch.object(api_client, "get_meta", return_value=_stub_meta()),
+        patch.object(
+            api_client,
+            "predict_stage1",
+            side_effect=lambda p: calls.append(p) or _stub_stage1_response(),
+        ),
+    ):
+        at = AppTest.from_file(APP_PATH, default_timeout=10).run()
+        at.number_input(key="score_total_price").set_value(120.5)
+        at.number_input(key="score_total_freight").set_value(18.25)
+        at.number_input(key="score_n_items").set_value(2)
+        at.number_input(key="score_n_sellers").set_value(1)
+        at.selectbox(key="score_seller_state").set_value("SP").run()
+        at.selectbox(key="score_seller_city").set_value("sao paulo")
+        at.selectbox(key="score_customer_state").set_value("RJ").run()
+        # leave customer_city as "Use state average", category/payment/weight/etc. empty
+        at.number_input(key="score_est_days").set_value(15.0)
+        at.selectbox(key="score_purchase_month").set_value("November")
+        at.selectbox(key="score_purchase_weekday").set_value("Friday")
+        at.selectbox(key="score_purchase_hour").set_value(14)
+        at.button(key="score_submit").click().run()
+
+        assert not at.exception
+        assert len(calls) == 1
+        sent = calls[0]
+        assert sent == {
+            "est_days": 15.0,
+            "n_items": 2,
+            "n_sellers": 1,
+            "total_price": 120.5,
+            "total_freight": 18.25,
+            "seller_state": "SP",
+            "seller_city": "sao paulo",
+            "customer_state": "RJ",
+            "purchase_month": 11,
+            "purchase_weekday": 4,
+            "purchase_hour": 14,
+        }
+        assert "customer_city" not in sent
+        assert "category" not in sent
+        assert "payment_type" not in sent
+        assert "carrier_days" not in sent
+        assert "approve_hours" not in sent
+        assert at.session_state["stage1_result"]["risk"] == "Medium"
+
+        at.button(key="score_reset").click().run()
+        assert not at.exception
+        assert at.session_state["stage1_result"] is None
+        assert at.session_state["score_submitted"] is False
+        assert at.number_input(key="score_total_price").value is None
+        assert at.selectbox(key="score_seller_state").value is None
