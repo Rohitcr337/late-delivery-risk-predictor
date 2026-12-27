@@ -23,6 +23,7 @@ from app.examples import (
     load_examples,
 )
 from app.ui.components import brand_bar, card, result_card
+from app.ui.model_tab import render_model_tab
 from app.ui.queue_tab import render_queue_tab
 from app.ui.theme import build_css, get_palette, initial_theme, next_theme
 
@@ -899,15 +900,8 @@ def _render_queue_tab() -> None:
     render_queue_tab(DEFAULT_SAMPLE_PATH)
 
 
-def _render_model_tab() -> None:
-    st.markdown("<h2>Model</h2>", unsafe_allow_html=True)
-    st.markdown(
-        card(
-            '<p class="dr-empty">Validation and test results, calibration, drift, '
-            "and limitations will appear here.</p>"
-        ),
-        unsafe_allow_html=True,
-    )
+def _render_model_tab(palette: dict[str, Any]) -> None:
+    render_model_tab(palette)
 
 
 def main() -> None:
@@ -935,7 +929,7 @@ def main() -> None:
             _render_queue_tab()
     with tab_model:
         if active_tab == "Model":
-            _render_model_tab()
+            _render_model_tab(palette)
 
     st.markdown(
         f'<div class="dr-footer">{FOOTER_TEXT}</div>',

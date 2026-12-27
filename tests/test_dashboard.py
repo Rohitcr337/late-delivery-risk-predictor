@@ -501,3 +501,20 @@ def test_queue_tab_scores_filters_sorts_and_loads_into_score():
         assert not at.exception
         assert at.session_state["active_tab"] == "Score"
         assert at.info and "Loaded sample order" in at.info[0].value
+
+
+def test_model_tab_renders_and_empty_state_names_command(tmp_path):
+    st.cache_data.clear()
+    missing = tmp_path / "model_summary.json"
+    with (
+        patch.object(api_client, "get_meta", return_value=_stub_meta()),
+        patch("app.ui.model_tab.SUMMARY_PATH", missing),
+    ):
+        at = AppTest.from_file(APP_PATH, default_timeout=15)
+        at.session_state["active_tab"] = "Model"
+        at.run()
+    assert not at.exception
+    md = " ".join(m.value for m in at.markdown)
+    assert "Model summary file missing" in md
+    assert "model_summary.json" in md
+    assert "python -m src.summary" in md

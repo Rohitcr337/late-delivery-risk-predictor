@@ -102,6 +102,7 @@ EXPERIMENT_NAME = "late-delivery-risk"
 
 # Final evaluation output (git-ignored) and minimum rows per monthly bucket.
 RESULTS_PATH = PROJECT_ROOT / "reports" / "results_stage_comparison.json"
+SUMMARY_PATH = PROJECT_ROOT / "reports" / "model_summary.json"
 MIN_MONTH_ROWS = 500
 
 # Rows sampled from the validation part for SHAP explanations.
