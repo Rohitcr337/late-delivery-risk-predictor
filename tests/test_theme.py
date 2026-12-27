@@ -104,5 +104,71 @@ def test_build_css_differs_and_hides_chrome():
         assert "footer" in css
         assert "focus-visible" in css
         assert "prefers-reduced-motion" in css
+        assert "-webkit-text-fill-color" in css
+        assert "::placeholder" in css
     assert LIGHT["bg"] in css_light
     assert DARK["bg"] in css_dark
+    assert "color-scheme: light;" in css_light
+    assert "color-scheme: dark;" in css_dark
+
+
+# (selector_substring, foreground_token, background_token, min_ratio)
+AUDIT_PAIRS = [
+    ('[data-testid="stWidgetLabel"]', "text", "bg", 4.5),
+    ('[data-testid="stCaptionContainer"]', "text_muted", "bg", 4.5),
+    ('[data-testid="stMarkdownContainer"]', "text", "bg", 4.5),
+    ('[data-testid="stTextInput"] input', "text", "surface", 4.5),
+    ('[data-testid="stNumberInput"] input', "text", "surface", 4.5),
+    ("::placeholder", "text_muted", "surface", 4.5),
+    ("input:disabled", "text_muted", "surface_alt", 4.5),
+    ('[data-testid="stNumberInput"] button', "text", "surface_alt", 4.5),
+    ('[data-testid="stSelectbox"] [data-baseweb="select"] > div', "text", "surface", 4.5),
+    ('[data-baseweb="popover"]', "text", "surface", 4.5),
+    ('[data-baseweb="menu"]', "text", "surface", 4.5),
+    ('ul[role="listbox"]', "text", "surface", 4.5),
+    ('li[role="option"]', "text", "surface", 4.5),
+    ('li[role="option"]:hover', "text", "surface_alt", 4.5),
+    ('li[role="option"][aria-selected="true"]', "text", "surface_alt", 4.5),
+    ('button[kind="primary"]', "accent_text", "accent", 4.5),
+    ('button[kind="secondary"]', "text", "surface", 4.5),
+    ('button[kind="tertiary"]', "text_muted", "bg", 4.5),
+    ('.st-key-top_bar button[kind="tertiary"]', "text", "surface", 4.5),
+    ('button[data-baseweb="tab"]', "text_muted", "bg", 4.5),
+    ('button[data-baseweb="tab"][aria-selected="true"]', "text", "bg", 4.5),
+    ('[data-testid="stToggle"] label', "text", "bg", 4.5),
+    ('[data-testid="stAlert"]', "text", "surface", 4.5),
+    ('[data-testid="stSpinner"]', "text_muted", "bg", 4.5),
+    ('[role="tooltip"]', "text", "surface_alt", 4.5),
+    ('[data-testid="stExpander"] details', "text", "surface", 4.5),
+    (".dr-table th", "text_muted", "surface", 4.5),
+    (".dr-table td", "text", "surface", 4.5),
+    (".dr-field-error", "high_fg", "bg", 4.5),
+    ('[data-testid="stVegaLiteChart"] text', "chart_axis", "surface", 4.5),
+    # Non-text UI component contrast (WCAG 1.4.11 >= 3.0:1)
+    ("border (input/select)", "border", "surface", 3.0),
+    ("focus-visible", "accent", "surface", 3.0),
+    ("focus-visible (on bg)", "accent", "bg", 3.0),
+]
+
+
+def test_css_audit_both_themes_and_palette_only_colors():
+    import re
+
+    for name, palette in (("light", LIGHT), ("dark", DARK)):
+        css = build_css(palette)
+        # Every hex color in CSS must come from the active palette dict.
+        palette_hex = {
+            v.upper() for v in palette.values() if isinstance(v, str) and v.startswith("#")
+        }
+        css_hex = {m.upper() for m in re.findall(r"#[0-9a-fA-F]{3,6}\b", css)}
+        stray = css_hex - palette_hex
+        assert not stray, f"{name}: CSS contains non-palette hex colors: {sorted(stray)}"
+
+        for selector, fg_key, bg_key, min_ratio in AUDIT_PAIRS:
+            if not selector.startswith("border") and not selector.startswith("focus-visible ("):
+                assert selector in css, f"{name}: missing CSS rule for {selector!r}"
+            ratio = _contrast_ratio(palette[fg_key], palette[bg_key])
+            assert ratio >= min_ratio, (
+                f"{name}: {selector} ({fg_key}={palette[fg_key]} on "
+                f"{bg_key}={palette[bg_key]}) ratio={ratio:.2f} < {min_ratio}"
+            )

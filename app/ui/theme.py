@@ -9,7 +9,8 @@ LIGHT: dict[str, str] = {
     "bg": "#F8FAFC",
     "surface": "#FFFFFF",
     "surface_alt": "#F1F5F9",
-    "border": "#CBD5E1",
+    "border": "#7C8BA1",
+    "border_subtle": "#CBD5E1",
     "text": "#0F172A",
     "text_muted": "#475569",
     "accent": "#4338CA",
@@ -37,11 +38,12 @@ DARK: dict[str, str] = {
     "bg": "#0B0F17",
     "surface": "#121826",
     "surface_alt": "#1A2234",
-    "border": "#263147",
+    "border": "#5A6B84",
+    "border_subtle": "#263147",
     "text": "#F1F5F9",
     "text_muted": "#94A3B8",
-    "accent": "#4F46E5",
-    "accent_text": "#FFFFFF",
+    "accent": "#818CF8",
+    "accent_text": "#0B0F17",
     "low_fg": "#5EEAD4",
     "low_bg": "#0F2E2B",
     "med_fg": "#FCD34D",
@@ -49,7 +51,7 @@ DARK: dict[str, str] = {
     "high_fg": "#FDA4AF",
     "high_bg": "#32161E",
     "shadow": "none",
-    "focus_glow": "0 0 0 3px rgba(99, 102, 241, 0.35)",
+    "focus_glow": "0 0 0 3px rgba(129, 140, 248, 0.35)",
     "bar_track": "#1E293B",
     "bar_start": "#6366F1",
     "bar_end": "#818CF8",
@@ -90,7 +92,6 @@ def initial_theme(context_theme: Any) -> str:
 def build_css(palette: dict[str, str]) -> str:
     """Return one stylesheet restyling custom HTML and Streamlit widgets."""
     p = palette
-    border_subtle = "#E2E8F0" if p["name"] == "light" else "#263147"
     return f"""
 <style>
 :root {{
@@ -98,7 +99,7 @@ def build_css(palette: dict[str, str]) -> str:
   --dr-surface: {p["surface"]};
   --dr-surface-alt: {p["surface_alt"]};
   --dr-border: {p["border"]};
-  --dr-border-subtle: {border_subtle};
+  --dr-border-subtle: {p["border_subtle"]};
   --dr-text: {p["text"]};
   --dr-text-muted: {p["text_muted"]};
   --dr-accent: {p["accent"]};
@@ -114,6 +115,8 @@ def build_css(palette: dict[str, str]) -> str:
   --dr-bar-track: {p["bar_track"]};
   --dr-bar-start: {p["bar_start"]};
   --dr-bar-end: {p["bar_end"]};
+  --dr-chart-grid: {p["chart_grid"]};
+  --dr-chart-axis: {p["chart_axis"]};
   --dr-font: {FONT_STACK};
   color-scheme: {p["name"]};
 }}
@@ -138,6 +141,7 @@ html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
   color: var(--dr-text) !important;
   font-family: var(--dr-font) !important;
   font-size: 14px;
+  color-scheme: {p["name"]};
 }}
 
 [data-testid="stMainBlockContainer"], .block-container {{
@@ -176,13 +180,20 @@ h3 {{
 p, li, span, label, div {{
   font-family: var(--dr-font);
 }}
-[data-testid="stMarkdownContainer"] p {{
-  color: var(--dr-text);
+[data-testid="stMarkdownContainer"],
+[data-testid="stMarkdownContainer"] p,
+[data-testid="stMarkdownContainer"] li,
+[data-testid="stMarkdownContainer"] span {{
+  color: var(--dr-text) !important;
   font-size: 14px;
   line-height: 1.5;
 }}
-[data-testid="stCaptionContainer"], .stCaption {{
+[data-testid="stCaptionContainer"],
+[data-testid="stCaptionContainer"] p,
+[data-testid="stCaptionContainer"] span,
+.stCaption {{
   color: var(--dr-text-muted) !important;
+  background-color: transparent !important;
   font-size: 12px !important;
 }}
 
@@ -191,7 +202,7 @@ p, li, span, label, div {{
   position: sticky;
   top: 0;
   z-index: 50;
-  background-color: var(--dr-bg);
+  background-color: var(--dr-bg) !important;
   border-bottom: 1px solid var(--dr-border-subtle);
   padding: 12px 0 12px 0;
   margin-bottom: 16px;
@@ -205,8 +216,8 @@ p, li, span, label, div {{
 }}
 .st-key-top_bar button[kind="tertiary"] {{
   color: var(--dr-text) !important;
-  background: var(--dr-surface) !important;
-  border: 1px solid var(--dr-border-subtle) !important;
+  background-color: var(--dr-surface) !important;
+  border: 1px solid var(--dr-border) !important;
   border-radius: 10px !important;
   width: 40px !important;
   min-width: 40px !important;
@@ -217,9 +228,14 @@ p, li, span, label, div {{
   justify-content: center !important;
   box-shadow: var(--dr-shadow);
 }}
+.st-key-top_bar button[kind="tertiary"] span,
+.st-key-top_bar button[kind="tertiary"] svg {{
+  color: var(--dr-text) !important;
+  fill: var(--dr-text) !important;
+}}
 .st-key-top_bar button[kind="tertiary"]:hover {{
-  background: var(--dr-surface-alt) !important;
-  border-color: var(--dr-border) !important;
+  background-color: var(--dr-surface-alt) !important;
+  border-color: var(--dr-accent) !important;
 }}
 
 /* Brand bar */
@@ -247,6 +263,7 @@ p, li, span, label, div {{
 /* Cards and containers */
 .dr-card {{
   background-color: var(--dr-surface);
+  color: var(--dr-text);
   border: 1px solid var(--dr-border-subtle);
   border-radius: 12px;
   padding: 20px;
@@ -255,6 +272,7 @@ p, li, span, label, div {{
 }}
 .dr-card-muted {{
   background-color: var(--dr-surface-alt);
+  color: var(--dr-text);
   border: 1px solid var(--dr-border-subtle);
   border-radius: 12px;
   padding: 16px 20px;
@@ -482,6 +500,7 @@ p, li, span, label, div {{
 /* Stat card */
 .dr-stat-card {{
   background-color: var(--dr-surface);
+  color: var(--dr-text);
   border: 1px solid var(--dr-border-subtle);
   border-radius: 12px;
   padding: 16px;
@@ -507,7 +526,7 @@ p, li, span, label, div {{
   margin: 4px 0 0 0;
 }}
 
-/* Responsive tables inside cards */
+/* Responsive tables and chart text */
 .dr-table-scroll {{
   width: 100%;
   overflow-x: auto;
@@ -517,40 +536,58 @@ p, li, span, label, div {{
   border-collapse: collapse;
   font-size: 14px;
   font-variant-numeric: tabular-nums;
+  background-color: var(--dr-surface);
+  color: var(--dr-text);
 }}
 .dr-table th {{
   text-align: left;
   font-size: 12px;
   font-weight: 600;
   color: var(--dr-text-muted);
+  background-color: var(--dr-surface);
   padding: 10px 12px;
   border-bottom: 1px solid var(--dr-border-subtle);
 }}
 .dr-table td {{
   color: var(--dr-text);
+  background-color: var(--dr-surface);
   padding: 10px 12px;
   border-bottom: 1px solid var(--dr-border-subtle);
+}}
+[data-testid="stVegaLiteChart"] text,
+.vega-embed text {{
+  fill: var(--dr-chart-axis) !important;
 }}
 
 /* Tabs */
 [data-baseweb="tab-list"] {{
   gap: 8px !important;
+  background-color: transparent !important;
   border-bottom: 1px solid var(--dr-border-subtle) !important;
   margin-bottom: 16px !important;
 }}
 button[data-baseweb="tab"] {{
   color: var(--dr-text-muted) !important;
-  background: transparent !important;
+  background-color: transparent !important;
+  border: none !important;
   font-weight: 500 !important;
   font-size: 14px !important;
   padding: 8px 14px !important;
   border-radius: 8px 8px 0 0 !important;
 }}
-button[data-baseweb="tab"]:hover {{
+button[data-baseweb="tab"] p,
+button[data-baseweb="tab"] span {{
+  color: var(--dr-text-muted) !important;
+}}
+button[data-baseweb="tab"]:hover,
+button[data-baseweb="tab"]:hover p,
+button[data-baseweb="tab"]:hover span {{
   color: var(--dr-text) !important;
   background-color: var(--dr-surface-alt) !important;
 }}
-button[data-baseweb="tab"][aria-selected="true"] {{
+button[data-baseweb="tab"][aria-selected="true"],
+button[data-baseweb="tab"][aria-selected="true"] p,
+button[data-baseweb="tab"][aria-selected="true"] span {{
   color: var(--dr-text) !important;
   font-weight: 600 !important;
 }}
@@ -563,38 +600,72 @@ button[data-baseweb="tab"][aria-selected="true"] {{
 }}
 
 /* Input labels */
+[data-testid="stWidgetLabel"],
 [data-testid="stWidgetLabel"] label,
-[data-testid="stWidgetLabel"] p {{
+[data-testid="stWidgetLabel"] p,
+[data-testid="stWidgetLabel"] span {{
   color: var(--dr-text) !important;
   font-size: 13px !important;
   font-weight: 500 !important;
 }}
 
-/* Text and number inputs */
+/* Text and number inputs, placeholders, disabled state, and steppers */
 [data-testid="stTextInput"] input,
 [data-testid="stNumberInput"] input,
 [data-testid="stTextArea"] textarea {{
   background-color: var(--dr-surface) !important;
   color: var(--dr-text) !important;
+  -webkit-text-fill-color: var(--dr-text) !important;
+  caret-color: var(--dr-text) !important;
   border: 1px solid var(--dr-border) !important;
   border-radius: 8px !important;
   font-size: 14px !important;
   font-variant-numeric: tabular-nums;
 }}
+[data-testid="stTextInput"] input::placeholder,
+[data-testid="stNumberInput"] input::placeholder,
+[data-testid="stTextArea"] textarea::placeholder,
+[data-testid="stSelectbox"] input::placeholder {{
+  color: var(--dr-text-muted) !important;
+  -webkit-text-fill-color: var(--dr-text-muted) !important;
+  opacity: 1 !important;
+}}
 [data-testid="stNumberInput"] [data-baseweb="input"],
 [data-testid="stTextInput"] [data-baseweb="input"],
-[data-testid="stTextInput"] [data-baseweb="base-input"] {{
+[data-testid="stTextInput"] [data-baseweb="base-input"],
+[data-testid="stNumberInput"] [data-baseweb="base-input"],
+[data-testid="stTextArea"] [data-baseweb="textarea"] {{
   background-color: var(--dr-surface) !important;
-  border-color: var(--dr-border) !important;
+  color: var(--dr-text) !important;
+  border: 1px solid var(--dr-border) !important;
   border-radius: 8px !important;
 }}
 [data-testid="stNumberInput"] button {{
   background-color: var(--dr-surface-alt) !important;
   color: var(--dr-text) !important;
+  border: 1px solid var(--dr-border) !important;
+}}
+[data-testid="stNumberInput"] button svg {{
+  color: var(--dr-text) !important;
+  fill: var(--dr-text) !important;
+}}
+[data-testid="stNumberInput"] button:hover {{
+  background-color: var(--dr-surface) !important;
+  border-color: var(--dr-accent) !important;
+}}
+input:disabled,
+textarea:disabled,
+button:disabled,
+[aria-disabled="true"] {{
+  background-color: var(--dr-surface-alt) !important;
+  color: var(--dr-text-muted) !important;
+  -webkit-text-fill-color: var(--dr-text-muted) !important;
   border-color: var(--dr-border-subtle) !important;
+  opacity: 1 !important;
+  cursor: not-allowed !important;
 }}
 
-/* Selectbox and BaseWeb dropdown popovers */
+/* Selectbox triggers and BaseWeb dropdown popovers (portals outside .stApp) */
 [data-testid="stSelectbox"] [data-baseweb="select"] > div,
 [data-testid="stMultiSelect"] [data-baseweb="select"] > div {{
   background-color: var(--dr-surface) !important;
@@ -610,10 +681,13 @@ button[data-baseweb="tab"][aria-selected="true"] {{
   white-space: nowrap !important;
 }}
 [data-testid="stSelectbox"] [data-baseweb="select"] span,
+[data-testid="stSelectbox"] [data-baseweb="select"] div,
 [data-testid="stSelectbox"] [data-baseweb="select"] input,
 [data-testid="stSelectbox"] [data-baseweb="select"] svg {{
   color: var(--dr-text) !important;
+  -webkit-text-fill-color: var(--dr-text) !important;
   fill: var(--dr-text) !important;
+  caret-color: var(--dr-text) !important;
 }}
 [data-baseweb="popover"],
 [data-baseweb="popover"] > div,
@@ -621,8 +695,15 @@ button[data-baseweb="tab"][aria-selected="true"] {{
 ul[role="listbox"] {{
   background-color: var(--dr-surface) !important;
   color: var(--dr-text) !important;
-  border-color: var(--dr-border-subtle) !important;
+  border: 1px solid var(--dr-border) !important;
+  border-radius: 8px !important;
   min-width: 100% !important;
+}}
+[data-baseweb="popover"] span,
+[data-baseweb="popover"] div,
+[data-baseweb="menu"] span,
+ul[role="listbox"] span {{
+  color: var(--dr-text) !important;
 }}
 li[role="option"] {{
   background-color: var(--dr-surface) !important;
@@ -632,7 +713,8 @@ li[role="option"] {{
   overflow-wrap: anywhere !important;
 }}
 li[role="option"]:hover,
-li[role="option"][aria-selected="true"] {{
+li[role="option"][aria-selected="true"],
+li[role="option"][data-highlighted="true"] {{
   background-color: var(--dr-surface-alt) !important;
   color: var(--dr-text) !important;
 }}
@@ -648,8 +730,10 @@ li[role="option"][aria-selected="true"] {{
   padding: 8px 16px !important;
 }}
 [data-testid="stButton"] button[kind="primary"] p,
-[data-testid="stButton"] button[kind="primary"] span {{
+[data-testid="stButton"] button[kind="primary"] span,
+[data-testid="stButton"] button[kind="primary"] svg {{
   color: var(--dr-accent-text) !important;
+  fill: var(--dr-accent-text) !important;
 }}
 [data-testid="stButton"] button[kind="primary"]:hover {{
   filter: brightness(1.06);
@@ -663,13 +747,26 @@ li[role="option"][aria-selected="true"] {{
   font-size: 14px !important;
   padding: 8px 16px !important;
 }}
+[data-testid="stButton"] button[kind="secondary"] p,
+[data-testid="stButton"] button[kind="secondary"] span,
+[data-testid="stButton"] button[kind="secondary"] svg {{
+  color: var(--dr-text) !important;
+  fill: var(--dr-text) !important;
+}}
 [data-testid="stButton"] button[kind="secondary"]:hover {{
   background-color: var(--dr-surface-alt) !important;
+  border-color: var(--dr-accent) !important;
 }}
 [data-testid="stButton"] button[kind="tertiary"] {{
   color: var(--dr-text-muted) !important;
   background-color: transparent !important;
   border-radius: 8px !important;
+}}
+[data-testid="stButton"] button[kind="tertiary"] p,
+[data-testid="stButton"] button[kind="tertiary"] span,
+[data-testid="stButton"] button[kind="tertiary"] svg {{
+  color: var(--dr-text-muted) !important;
+  fill: var(--dr-text-muted) !important;
 }}
 [data-testid="stButton"] button[kind="tertiary"]:hover {{
   color: var(--dr-text) !important;
@@ -677,41 +774,55 @@ li[role="option"][aria-selected="true"] {{
 }}
 
 /* Toggle switch */
+[data-testid="stToggle"] label,
+[data-testid="stToggle"] label p,
 [data-testid="stToggle"] label span {{
   color: var(--dr-text) !important;
+}}
+[data-testid="stToggle"] [data-baseweb="checkbox"] {{
+  border-color: var(--dr-border) !important;
 }}
 
 /* Expanders */
 [data-testid="stExpander"] details {{
   background-color: var(--dr-surface) !important;
+  color: var(--dr-text) !important;
   border: 1px solid var(--dr-border-subtle) !important;
   border-radius: 12px !important;
 }}
 [data-testid="stExpander"] summary,
-[data-testid="stExpander"] summary p {{
+[data-testid="stExpander"] summary p,
+[data-testid="stExpander"] summary span,
+[data-testid="stExpander"] summary svg {{
   color: var(--dr-text) !important;
+  fill: var(--dr-text) !important;
   font-weight: 500 !important;
 }}
 
 /* Tooltips and alerts */
+[data-baseweb="tooltip"],
 [data-baseweb="tooltip"] div,
 [role="tooltip"] {{
   background-color: var(--dr-surface-alt) !important;
   color: var(--dr-text) !important;
-  border: 1px solid var(--dr-border-subtle) !important;
+  border: 1px solid var(--dr-border) !important;
 }}
 [data-testid="stAlert"] {{
   background-color: var(--dr-surface) !important;
   color: var(--dr-text) !important;
-  border: 1px solid var(--dr-border-subtle) !important;
+  border: 1px solid var(--dr-border) !important;
   border-radius: 10px !important;
 }}
-[data-testid="stAlert"] p {{
+[data-testid="stAlert"] p,
+[data-testid="stAlert"] span,
+[data-testid="stAlert"] svg {{
   color: var(--dr-text) !important;
+  fill: var(--dr-text) !important;
 }}
 
 /* Spinner */
-[data-testid="stSpinner"] p {{
+[data-testid="stSpinner"] p,
+[data-testid="stSpinner"] span {{
   color: var(--dr-text-muted) !important;
 }}
 
@@ -724,6 +835,7 @@ textarea:focus-visible,
   outline: 2px solid var(--dr-accent) !important;
   outline-offset: 2px !important;
   box-shadow: var(--dr-focus-glow) !important;
+  border-color: var(--dr-accent) !important;
 }}
 
 /* Reduced motion */
