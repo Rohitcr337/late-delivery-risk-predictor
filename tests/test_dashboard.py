@@ -452,3 +452,52 @@ def test_example_buttons_hidden_when_csv_missing(tmp_path):
         captions = " ".join(c.value for c in at.caption)
         assert "sample/sample_orders.csv" in captions
         assert not [b for b in at.button if b.key and b.key.startswith("example_btn_")]
+
+
+def test_queue_tab_scores_filters_sorts_and_loads_into_score():
+    st.cache_data.clear()
+    with (
+        patch.object(api_client, "get_meta", return_value=_meta_with_examples()),
+        patch.object(
+            api_client,
+            "predict_stage1",
+            return_value={
+                "probability": 0.10,
+                "risk": "Medium",
+                "reasons": ["short window (raises risk)"],
+                "stage": 1,
+                "note": "Predicted risk.",
+            },
+        ),
+        patch.object(
+            api_client,
+            "predict_stage2",
+            return_value={
+                "probability": 0.22,
+                "risk": "High",
+                "reasons": ["slow handoff (raises risk)"],
+                "stage": 2,
+                "note": "Predicted risk.",
+            },
+        ),
+    ):
+        at = AppTest.from_file(APP_PATH, default_timeout=15)
+        at.session_state["active_tab"] = "Queue"
+        at.run()
+        assert not at.exception
+        md_text = " ".join(m.value for m in at.markdown)
+        assert "Orders scored" in md_text
+        assert "High at Stage 2" in md_text
+        assert "Sample orders (hand-written), scored by the API" in md_text
+
+        # Filter to a non-matching term -> empty state
+        at.text_input(key="queue_search").set_value("zzzz-no-match").run()
+        md_text = " ".join(m.value for m in at.markdown)
+        assert "No sample orders match" in md_text
+
+        # Clear filter and load first order into Score tab
+        at.text_input(key="queue_search").set_value("").run()
+        at.button(key="queue_load_btn").click().run()
+        assert not at.exception
+        assert at.session_state["active_tab"] == "Score"
+        assert at.info and "Loaded sample order" in at.info[0].value

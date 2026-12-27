@@ -23,6 +23,7 @@ from app.examples import (
     load_examples,
 )
 from app.ui.components import brand_bar, card, result_card
+from app.ui.queue_tab import render_queue_tab
 from app.ui.theme import build_css, get_palette, initial_theme, next_theme
 
 APP_TITLE = "Two-Stage Delivery Delay Risk Scoring System"
@@ -872,6 +873,9 @@ def _render_score_form(meta: dict[str, Any]) -> None:
 
 def _render_score_tab() -> None:
     st.markdown("<h2>Score order</h2>", unsafe_allow_html=True)
+    notice = st.session_state.pop("loaded_order_notice", None)
+    if notice:
+        st.info(f"Loaded sample order into the Score form: {notice}")
     try:
         with st.spinner("Loading options from API..."):
             meta = _load_meta_cached()
@@ -892,14 +896,7 @@ def _render_score_tab() -> None:
 
 
 def _render_queue_tab() -> None:
-    st.markdown("<h2>Queue</h2>", unsafe_allow_html=True)
-    st.markdown(
-        card(
-            '<p class="dr-empty">Sample orders scored at both stages will appear '
-            "here.</p>"
-        ),
-        unsafe_allow_html=True,
-    )
+    render_queue_tab(DEFAULT_SAMPLE_PATH)
 
 
 def _render_model_tab() -> None:
@@ -925,13 +922,20 @@ def main() -> None:
 
     _render_top_bar(theme_name)
 
-    tab_score, tab_queue, tab_model = st.tabs(["Score", "Queue", "Model"])
+    tab_score, tab_queue, tab_model = st.tabs(
+        ["Score", "Queue", "Model"],
+        key="active_tab",
+        on_change="rerun",
+    )
+    active_tab = st.session_state.get("active_tab", "Score")
     with tab_score:
         _render_score_tab()
     with tab_queue:
-        _render_queue_tab()
+        if active_tab == "Queue":
+            _render_queue_tab()
     with tab_model:
-        _render_model_tab()
+        if active_tab == "Model":
+            _render_model_tab()
 
     st.markdown(
         f'<div class="dr-footer">{FOOTER_TEXT}</div>',
