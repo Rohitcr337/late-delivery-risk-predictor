@@ -57,6 +57,19 @@ def test_build_limits_state_cities_from_centroid_keys():
     }
 
 
+def test_build_limits_excludes_state_code_and_numeric_cities():
+    centroids = {
+        "sao paulo|SP": [-23.5, -46.6],
+        "sp|SP": [-23.5, -46.6],
+        "rio de janeiro|RJ": [-22.9, -43.2],
+        "04482255|RJ": [-22.9, -43.2],
+        "itu|SP": [-23.26, -47.3],
+    }
+    limits = build_limits(_train_frame(), centroids)
+    assert limits["state_cities"]["SP"] == ["itu", "sao paulo"]
+    assert limits["state_cities"]["RJ"] == ["rio de janeiro"]
+
+
 def test_build_limits_stage2_ranges():
     limits = build_limits(_train_frame(), _centroids())
     # carrier_days 1..10 span 9 -> 0.1..10.9

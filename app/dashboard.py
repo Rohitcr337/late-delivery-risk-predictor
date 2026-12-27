@@ -502,11 +502,23 @@ def _render_top_bar(theme_name: str) -> None:
             )
 
 
+def _format_city(city: str) -> str:
+    """Format a raw city key for display while keeping the raw value for payloads."""
+    if city == STATE_AVERAGE_OPTION:
+        return STATE_AVERAGE_OPTION
+    return " ".join(str(city).split()).title()
+
+
 def _city_options(meta: dict[str, Any], state: Optional[str]) -> list[str]:
     if not state:
         return [STATE_AVERAGE_OPTION]
-    cities = meta.get("cities_by_state", {}).get(state, [])
-    return [STATE_AVERAGE_OPTION] + list(cities)
+    state_codes = {s.upper() for s in meta.get("states", [])}
+    cities = [
+        c
+        for c in meta.get("cities_by_state", {}).get(state, [])
+        if str(c).strip() and str(c).strip().upper() not in state_codes
+    ]
+    return [STATE_AVERAGE_OPTION] + cities
 
 
 def _sync_city_key(city_key: str, options: list[str]) -> None:
@@ -628,9 +640,10 @@ def _render_score_form(meta: dict[str, Any]) -> None:
             s_city_opts = _city_options(meta, seller_state)
             _sync_city_key(_widget_key("seller_city"), s_city_opts)
             seller_city = st.selectbox(
-                "Seller city",
+                "City (optional)",
                 options=s_city_opts,
                 index=0,
+                format_func=_format_city,
                 key=_widget_key("seller_city"),
             )
             if seller_city == STATE_AVERAGE_OPTION:
@@ -650,9 +663,10 @@ def _render_score_form(meta: dict[str, Any]) -> None:
             c_city_opts = _city_options(meta, customer_state)
             _sync_city_key(_widget_key("customer_city"), c_city_opts)
             customer_city = st.selectbox(
-                "Customer city",
+                "City (optional)",
                 options=c_city_opts,
                 index=0,
+                format_func=_format_city,
                 key=_widget_key("customer_city"),
             )
             if customer_city == STATE_AVERAGE_OPTION:

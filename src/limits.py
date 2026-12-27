@@ -62,9 +62,19 @@ def build_limits(train, city_centroids):
         values = sorted(train[col].dropna().unique().tolist())
         allowed[col] = [str(v) for v in values]
 
+    state_codes = set(allowed.get("seller_state", [])) | set(
+        allowed.get("customer_state", [])
+    )
+    for key in city_centroids:
+        _city, state = key.rsplit(_STATE_CITY_SEPARATOR, 1)
+        state_codes.add(state.upper())
+
     state_cities = {}
     for key in city_centroids:
         city, state = key.rsplit(_STATE_CITY_SEPARATOR, 1)
+        cleaned = city.strip()
+        if not cleaned or cleaned.upper() in state_codes or cleaned.isdigit():
+            continue
         state_cities.setdefault(state, set()).add(city)
     state_cities = {s: sorted(c) for s, c in state_cities.items()}
 

@@ -106,8 +106,11 @@ def test_theme_toggle_flips_state_and_icon():
 
 
 def test_form_options_and_city_filtering_follow_meta():
+    meta = _stub_meta()
+    # Include a state-code entry to verify the UI excludes it too.
+    meta["cities_by_state"]["SP"] = ["campinas", "sao paulo", "sp"]
     st.cache_data.clear()
-    with patch.object(api_client, "get_meta", return_value=_stub_meta()):
+    with patch.object(api_client, "get_meta", return_value=meta):
         at = AppTest.from_file(APP_PATH, default_timeout=10).run()
         assert not at.exception
         assert at.selectbox(key="score_seller_state").options == ["RJ", "SP"]
@@ -121,19 +124,22 @@ def test_form_options_and_city_filtering_follow_meta():
             "boleto",
             "credit_card",
         ]
-        assert at.selectbox(key="score_seller_city").options == ["Use state average"]
+        seller_city = at.selectbox(key="score_seller_city")
+        customer_city = at.selectbox(key="score_customer_city")
+        assert seller_city.label == "City (optional)"
+        assert customer_city.label == "City (optional)"
+        assert seller_city.options == ["Use state average"]
 
         at.selectbox(key="score_seller_state").set_value("SP").run()
-        assert at.selectbox(key="score_seller_city").options == [
-            "Use state average",
-            "campinas",
-            "sao paulo",
-        ]
+        sp_opts = at.selectbox(key="score_seller_city").options
+        assert sp_opts == ["Use state average", "Campinas", "Sao Paulo"]
+        assert all(o.upper() not in {"RJ", "SP"} for o in sp_opts)
+
         at.selectbox(key="score_seller_state").set_value("RJ").run()
         assert at.selectbox(key="score_seller_city").options == [
             "Use state average",
-            "niteroi",
-            "rio de janeiro",
+            "Niteroi",
+            "Rio De Janeiro",
         ]
 
 

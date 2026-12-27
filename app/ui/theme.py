@@ -601,6 +601,13 @@ button[data-baseweb="tab"][aria-selected="true"] {{
   color: var(--dr-text) !important;
   border: 1px solid var(--dr-border) !important;
   border-radius: 8px !important;
+  min-width: 0 !important;
+}}
+[data-testid="stSelectbox"] [data-baseweb="select"] > div > div:first-child {{
+  min-width: 0 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
 }}
 [data-testid="stSelectbox"] [data-baseweb="select"] span,
 [data-testid="stSelectbox"] [data-baseweb="select"] input,
@@ -615,11 +622,14 @@ ul[role="listbox"] {{
   background-color: var(--dr-surface) !important;
   color: var(--dr-text) !important;
   border-color: var(--dr-border-subtle) !important;
+  min-width: 100% !important;
 }}
 li[role="option"] {{
   background-color: var(--dr-surface) !important;
   color: var(--dr-text) !important;
   font-size: 14px !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
 }}
 li[role="option"]:hover,
 li[role="option"][aria-selected="true"] {{
