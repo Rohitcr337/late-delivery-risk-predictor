@@ -341,3 +341,55 @@ def test_api_error_shows_problems_panel():
         assert "HTTP 422" in md_text
         assert "est_days is outside the expected range" in md_text
         assert "unknown category" in md_text
+        assert "Scoring failed" in md_text
+
+
+def test_required_caption_and_no_silent_click_paths():
+    st.cache_data.clear()
+    with (
+        patch.object(api_client, "get_meta", return_value=_stub_meta()),
+        patch.object(
+            api_client,
+            "predict_stage1",
+            side_effect=api_client.ApiUnreachable("down"),
+        ),
+    ):
+        at = AppTest.from_file(APP_PATH, default_timeout=10).run()
+        captions = [c.value for c in at.caption]
+        assert "* required" in captions
+
+        # Invalid click -> summary line next to button + first invalid field + per-field error
+        at.button(key="score_submit").click().run()
+        assert not at.exception
+        md_text = " ".join(m.value for m in at.markdown)
+        assert "Complete 10 required fields to score this order" in md_text
+        assert "first: Estimated delivery days" in md_text
+
+        # Valid click when API is unreachable -> visible unreachable panel and button status
+        _fill_valid_stage1(at)
+        at.button(key="score_submit").click().run()
+        assert not at.exception
+        md_text = " ".join(m.value for m in at.markdown)
+        assert "API unreachable" in md_text
+        assert "python -m uvicorn app.api:app --port 8000" in md_text
+
+
+def test_valid_click_shows_status_and_stage1_card():
+    st.cache_data.clear()
+    with (
+        patch.object(api_client, "get_meta", return_value=_stub_meta()),
+        patch.object(
+            api_client,
+            "predict_stage1",
+            return_value=_stub_stage1_response(),
+        ),
+    ):
+        at = AppTest.from_file(APP_PATH, default_timeout=10).run()
+        _fill_valid_stage1(at)
+        at.button(key="score_submit").click().run()
+        assert not at.exception
+        captions = [c.value for c in at.caption]
+        assert any("Scored" in c for c in captions)
+        md_text = " ".join(m.value for m in at.markdown)
+        assert "At purchase" in md_text
+        assert "14.2%" in md_text

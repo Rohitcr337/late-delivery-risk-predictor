@@ -289,7 +289,7 @@ p, li, span, label, div {{
   color: var(--dr-high-fg);
   font-size: 12px;
   line-height: 1.35;
-  margin: -6px 0 8px 0;
+  margin: 2px 0 8px 0;
 }}
 .dr-footer {{
   border-top: 1px solid var(--dr-border-subtle);

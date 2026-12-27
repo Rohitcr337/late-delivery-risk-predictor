@@ -177,6 +177,22 @@ def _reset_form() -> None:
     st.session_state["stage2_payload"] = None
 
 
+def _validation_summary(errors: dict[str, str]) -> str:
+    """Return a plain-language summary next to the Score order button."""
+    if not errors:
+        return ""
+    missing = [f for f in REQUIRED_STAGE1_FIELDS if f in errors and errors[f].endswith("is required.")]
+    first_field = next(iter(errors))
+    first_label = _FIELD_LABELS.get(first_field, first_field)
+    if missing:
+        n = len(missing)
+        noun = "field" if n == 1 else "fields"
+        return f"Complete {n} required {noun} to score this order (first: {first_label})."
+    n = len(errors)
+    noun = "issue" if n == 1 else "issues"
+    return f"Fix {n} validation {noun} to score this order (first: {first_label})."
+
+
 def _field_error(message: Optional[str]) -> None:
     if message:
         st.markdown(
@@ -508,6 +524,7 @@ def _render_score_form(meta: dict[str, Any]) -> None:
 
     col_form, col_panel = st.columns([1.25, 1.0], gap="large")
     with col_form:
+        st.caption("* required")
         # --- Order ---
         st.markdown(
             '<div class="dr-group-title dr-group-title-first">Order</div>',
@@ -748,7 +765,7 @@ def _render_score_form(meta: dict[str, Any]) -> None:
             "installments": installments,
         }
 
-        b1, b2, _spacer = st.columns([1.2, 1.0, 2.0])
+        b1, b2, b_status = st.columns([1.2, 1.0, 2.4], vertical_alignment="center")
         with b1:
             score_clicked = st.button("Score order", type="primary", key="score_submit")
         with b2:
@@ -758,6 +775,7 @@ def _render_score_form(meta: dict[str, Any]) -> None:
                 key="score_reset",
                 on_click=_reset_form,
             )
+        status_slot = b_status.empty()
 
         if score_clicked:
             st.session_state["score_submitted"] = True
@@ -786,7 +804,12 @@ def _render_score_form(meta: dict[str, Any]) -> None:
                 with slot:
                     _field_error(errors[field_name])
 
-        if score_clicked and not errors:
+        if submitted and errors:
+            st.session_state["stage1_result"] = None
+            st.session_state["stage1_error"] = None
+            with status_slot:
+                _field_error(_validation_summary(errors))
+        elif score_clicked and not errors:
             payload = build_stage1_payload(values)
             st.session_state["stage1_payload"] = payload
             try:
@@ -794,12 +817,16 @@ def _render_score_form(meta: dict[str, Any]) -> None:
                     result = api_client.predict_stage1(payload)
                 st.session_state["stage1_result"] = result
                 st.session_state["stage1_error"] = None
+                with status_slot:
+                    st.caption("Scored — see Risk assessment.")
             except api_client.ApiUnreachable as exc:
                 st.session_state["stage1_result"] = None
                 st.session_state["stage1_error"] = {
                     "type": "unreachable",
                     "problems": [str(exc)],
                 }
+                with status_slot:
+                    _field_error("API unreachable — see Risk assessment.")
             except api_client.ApiError as exc:
                 st.session_state["stage1_result"] = None
                 st.session_state["stage1_error"] = {
@@ -807,6 +834,14 @@ def _render_score_form(meta: dict[str, Any]) -> None:
                     "status": exc.status,
                     "problems": exc.problems,
                 }
+                with status_slot:
+                    _field_error("Scoring failed — see Risk assessment.")
+        elif st.session_state.get("stage1_result"):
+            with status_slot:
+                st.caption("Scored — see Risk assessment.")
+        elif st.session_state.get("stage1_error"):
+            with status_slot:
+                _field_error("Scoring failed — see Risk assessment.")
 
     with col_panel:
         _render_results_panel(meta)
