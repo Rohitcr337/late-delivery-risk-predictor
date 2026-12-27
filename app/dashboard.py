@@ -13,6 +13,15 @@ if str(_ROOT) not in sys.path:
 import streamlit as st
 
 from app import client as api_client
+from app.examples import (
+    DEFAULT_SAMPLE_PATH,
+    MONTH_NAMES,
+    NOT_SPECIFIED_OPTION,
+    STATE_AVERAGE_OPTION,
+    WEEKDAY_NAMES,
+    apply_example,
+    load_examples,
+)
 from app.ui.components import brand_bar, card, result_card
 from app.ui.theme import build_css, get_palette, initial_theme, next_theme
 
@@ -21,33 +30,7 @@ FOOTER_TEXT = (
     "Model trained offline on the Olist public dataset. "
     "Predicted risk, not live tracking."
 )
-STATE_AVERAGE_OPTION = "Use state average"
-NOT_SPECIFIED_OPTION = "Not specified"
 SELECT_PLACEHOLDER = "Select..."
-
-MONTH_NAMES = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-]
-WEEKDAY_NAMES = [
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
-]
 
 REQUIRED_STAGE1_FIELDS = (
     "est_days",
@@ -527,6 +510,31 @@ def _sync_city_key(city_key: str, options: list[str]) -> None:
         st.session_state[city_key] = STATE_AVERAGE_OPTION
 
 
+def _render_example_buttons() -> None:
+    examples = load_examples(DEFAULT_SAMPLE_PATH)
+    st.markdown(
+        '<div class="dr-group-title dr-group-title-first">Example orders</div>',
+        unsafe_allow_html=True,
+    )
+    if not examples:
+        st.caption(
+            "Example orders unavailable. Add at least three rows to sample/sample_orders.csv."
+        )
+        return
+    cols = st.columns(len(examples))
+    for idx, (col, example) in enumerate(zip(cols, examples)):
+        with col:
+            st.button(
+                example.label,
+                type="secondary",
+                help=example.description,
+                key=f"example_btn_{idx}",
+                width="stretch",
+                on_click=apply_example,
+                args=(example, st.session_state),
+            )
+
+
 def _render_score_form(meta: dict[str, Any]) -> None:
     ranges = meta.get("ranges", {})
     categories = [NOT_SPECIFIED_OPTION] + list(meta.get("categories", []))
@@ -536,10 +544,11 @@ def _render_score_form(meta: dict[str, Any]) -> None:
 
     col_form, col_panel = st.columns([1.25, 1.0], gap="large")
     with col_form:
+        _render_example_buttons()
         st.caption("* required")
         # --- Order ---
         st.markdown(
-            '<div class="dr-group-title dr-group-title-first">Order</div>',
+            '<div class="dr-group-title">Order</div>',
             unsafe_allow_html=True,
         )
         category = st.selectbox(

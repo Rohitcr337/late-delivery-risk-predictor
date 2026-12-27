@@ -399,3 +399,56 @@ def test_valid_click_shows_status_and_stage1_card():
         md_text = " ".join(m.value for m in at.markdown)
         assert "At purchase" in md_text
         assert "14.2%" in md_text
+
+
+def _meta_with_examples():
+    meta = _stub_meta()
+    meta["states"] = ["PR", "RJ", "RS", "SP"]
+    meta["cities_by_state"] = {
+        "PR": ["curitiba"],
+        "RJ": ["rio de janeiro"],
+        "RS": ["porto alegre"],
+        "SP": ["campinas", "sao paulo"],
+    }
+    meta["categories"] = [
+        "books_general_interest",
+        "electronics",
+        "furniture_mattress_and_upholstery",
+    ]
+    meta["payment_types"] = ["boleto", "credit_card", "debit_card"]
+    meta["ranges"]["total_weight_g"] = {"min": 0.0, "max": 120000.0}
+    meta["ranges"]["total_volume_cm3"] = {"min": 0.0, "max": 400000.0}
+    return meta
+
+
+def test_example_buttons_fill_form_and_stay_editable():
+    st.cache_data.clear()
+    with patch.object(api_client, "get_meta", return_value=_meta_with_examples()):
+        at = AppTest.from_file(APP_PATH, default_timeout=10).run()
+        assert not at.exception
+        # Button 1: cross-state electronics (SP -> RJ)
+        at.button(key="example_btn_1").click().run()
+        assert not at.exception
+        assert at.selectbox(key="score_seller_state").value == "SP"
+        assert at.selectbox(key="score_customer_state").value == "RJ"
+        assert "Sao Paulo" in at.selectbox(key="score_seller_city").options
+        assert "Rio De Janeiro" in at.selectbox(key="score_customer_city").options
+        assert at.session_state["stage2_carrier_days"] == 6.0
+        assert at.session_state["stage2_approve_hours"] == 20.0
+        # Fields stay editable after loading an example.
+        at.number_input(key="score_est_days").set_value(30.0).run()
+        assert at.number_input(key="score_est_days").value == 30.0
+
+
+def test_example_buttons_hidden_when_csv_missing(tmp_path):
+    st.cache_data.clear()
+    missing = tmp_path / "missing.csv"
+    with (
+        patch.object(api_client, "get_meta", return_value=_meta_with_examples()),
+        patch("app.examples.DEFAULT_SAMPLE_PATH", missing),
+    ):
+        at = AppTest.from_file(APP_PATH, default_timeout=10).run()
+        assert not at.exception
+        captions = " ".join(c.value for c in at.caption)
+        assert "sample/sample_orders.csv" in captions
+        assert not [b for b in at.button if b.key and b.key.startswith("example_btn_")]
