@@ -63,23 +63,43 @@ def _summary():
         "calibration": {
             "1": {
                 "stage": 1,
-                "method": "isotonic",
-                "n_valid": 987,
-                "brier_before": 0.0912,
-                "brier_after": 0.0823,
-                "ece_before": 0.0312,
-                "ece_after": 0.0112,
+                "method": "sigmoid",
+                "brier_before": 0.1390,
+                "brier_after": 0.0380,
+                "ece_before": 0.2860,
+                "ece_after": 0.0420,
+                "base_rate": 0.0812,
+                "n_rows": 4341,
                 "slice_label": "later holdout slice of the validation part",
+                "source": "recomputed on validation data",
+                "in_sample": {
+                    "label": "in-sample on all validation",
+                    "brier_before": 0.1890,
+                    "brier_after": 0.0834,
+                    "ece_before": 0.3030,
+                    "ece_after": 0.0068,
+                    "base_rate": 0.1054,
+                },
             },
             "2": {
                 "stage": 2,
                 "method": "sigmoid",
-                "n_valid": 986,
-                "brier_before": 0.0812,
-                "brier_after": 0.0723,
-                "ece_before": 0.0212,
-                "ece_after": 0.0099,
+                "brier_before": 0.1130,
+                "brier_after": 0.0330,
+                "ece_before": 0.2430,
+                "ece_after": 0.0340,
+                "base_rate": 0.0798,
+                "n_rows": 4341,
                 "slice_label": "later holdout slice of the validation part",
+                "source": "recomputed on validation data",
+                "in_sample": {
+                    "label": "in-sample on all validation",
+                    "brier_before": 0.1730,
+                    "brier_after": 0.0787,
+                    "ece_before": 0.2740,
+                    "ece_after": 0.0047,
+                    "base_rate": 0.1054,
+                },
             },
         },
         "bands": {
@@ -186,8 +206,16 @@ def test_calibration_and_band_and_limits_html():
     summary = _summary()
     cal = render_calibration_html(summary["calibration"])
     assert "later holdout slice of the validation part" in cal
-    assert "0.0912" in cal
-    assert "0.0099" in cal
+    # headline numbers are the holdout values
+    assert "0.1390" in cal
+    assert "0.0380" in cal
+    assert "0.1130" in cal
+    assert "0.0330" in cal
+    assert "4,341" in cal
+    # in-sample numbers appear only under their own label, never as headline
+    assert "In-sample on all validation" in cal
+    assert "0.0834" in cal
+    assert "0.0787" in cal
 
     bands = render_band_cutoffs_html(summary["bands"], summary["costs"])
     assert "9.0%" in bands
@@ -225,7 +253,8 @@ def test_model_tab_renders_every_number_from_file(tmp_path: Path):
     assert "88.8" not in render_model_table_html(summary["models"])
 
     # calibration, bands, costs and period strip all come from the file
-    assert "0.0912" in md
+    assert "0.0380" in md
+    assert "In-sample on all validation" in md
     assert "9.0%" in md
     assert "1 per false alarm vs 5 per missed late order" in md
     assert "2018-05-05 to 2018-08-29" in md

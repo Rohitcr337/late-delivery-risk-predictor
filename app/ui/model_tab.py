@@ -100,39 +100,88 @@ def render_model_table_html(models: list[dict[str, Any]]) -> str:
     return card(inner)
 
 
-def render_calibration_html(calibration: dict[str, dict[str, Any]]) -> str:
-    """Render calibration Brier score and ECE before/after per stage."""
+def _calibration_table_rows(
+    calibration: dict[str, dict[str, Any]],
+    *,
+    include_rows: bool,
+) -> str:
     rows: list[str] = []
     for stage in ("1", "2"):
         c = calibration.get(stage)
         if not c:
             continue
         method = html.escape(str(c.get("method", "unknown")))
-        rows.append(
+        cells = [
+            f"<td>Stage {html.escape(stage)} ({method})</td>",
+        ]
+        if include_rows:
+            cells.append(f"<td>{int(c.get('n_rows', 0)):,}</td>")
+        cells += [
+            f"<td>{html.escape(_fmt_brier(c['brier_before']))}</td>",
+            f"<td>{html.escape(_fmt_brier(c['brier_after']))}</td>",
+            f"<td>{html.escape(_fmt_brier(c['ece_before']))}</td>",
+            f"<td>{html.escape(_fmt_brier(c['ece_after']))}</td>",
+            "</tr>",
+        ]
+        rows.append("<tr>" + "".join(cells))
+    return "".join(rows)
+
+
+def render_calibration_html(calibration: dict[str, dict[str, Any]]) -> str:
+    """Render holdout calibration headline plus a separate in-sample table."""
+    rows = _calibration_table_rows(calibration, include_rows=True)
+    in_sample_rows: list[str] = []
+    for stage in ("1", "2"):
+        c = calibration.get(stage)
+        ins = c.get("in_sample") if c else None
+        if not ins:
+            continue
+        in_sample_rows.append(
             "<tr>"
-            f"<td>Stage {html.escape(stage)} ({method})</td>"
-            f"<td>{html.escape(_fmt_brier(c['brier_before']))}</td>"
-            f"<td>{html.escape(_fmt_brier(c['brier_after']))}</td>"
-            f"<td>{html.escape(_fmt_brier(c['ece_before']))}</td>"
-            f"<td>{html.escape(_fmt_brier(c['ece_after']))}</td>"
+            f"<td>Stage {html.escape(stage)}</td>"
+            f"<td>{html.escape(_fmt_brier(ins['brier_before']))}</td>"
+            f"<td>{html.escape(_fmt_brier(ins['brier_after']))}</td>"
+            f"<td>{html.escape(_fmt_brier(ins['ece_before']))}</td>"
+            f"<td>{html.escape(_fmt_brier(ins['ece_after']))}</td>"
             "</tr>"
         )
     inner = (
         '<div class="dr-table-scroll">'
-        '<table class="dr-table" aria-label="Calibration before and after">'
+        '<table class="dr-table" aria-label="Calibration before and after on the holdout slice">'
         "<caption>Measured on a later holdout slice of the validation part</caption>"
         "<thead><tr>"
         '<th scope="col">Stage</th>'
+        '<th scope="col">Rows</th>'
         '<th scope="col">Brier before</th>'
         '<th scope="col">Brier after</th>'
         '<th scope="col">ECE before</th>'
         '<th scope="col">ECE after</th>'
         "</tr></thead>"
-        f'<tbody>{"".join(rows)}</tbody>'
+        f'<tbody>{rows}</tbody>'
         "</table>"
         "</div>"
-        '<p class="dr-api-note">Measured on a later holdout slice of the validation '
-        "part; Brier score and calibration error can move differently under period shift.</p>"
+    )
+    if in_sample_rows:
+        inner += (
+            '<div class="dr-table-scroll">'
+            '<table class="dr-table" aria-label="In-sample calibration on all validation">'
+            "<caption>In-sample on all validation (calibrator refit on every validation row)</caption>"
+            "<thead><tr>"
+            '<th scope="col">Stage</th>'
+            '<th scope="col">Brier before</th>'
+            '<th scope="col">Brier after</th>'
+            '<th scope="col">ECE before</th>'
+            '<th scope="col">ECE after</th>'
+            "</tr></thead>"
+            f'<tbody>{"".join(in_sample_rows)}</tbody>'
+            "</table>"
+            "</div>"
+        )
+    inner += (
+        '<p class="dr-api-note">The headline table is measured on a later holdout '
+        "slice of the validation part; the second table is in-sample on all "
+        "validation and is shown for reference only. Brier score and calibration "
+        "error can move differently under period shift.</p>"
     )
     return card(inner)
 

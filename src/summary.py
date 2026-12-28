@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import mlflow
+import numpy as np
 import pandas as pd
 
 from src.config import (
@@ -127,11 +128,41 @@ def _read_mlflow_uri(mlflow_dir: Path) -> str:
     return f"sqlite:///{db_path.resolve().as_posix()}"
 
 
+_IN_SAMPLE_METRICS = ("brier_before", "brier_after", "ece_before", "ece_after")
+_HOLDOUT_METRICS = {
+    "brier_before": "brier_before_holdout",
+    "brier_after": "brier_after_holdout",
+    "ece_before": "ece_before_holdout",
+    "ece_after": "ece_after_holdout",
+}
+_SLICE_LABEL = "later holdout slice of the validation part"
+
+
+def _required_metrics(run, names, run_name):
+    """Return ``{name: float}`` for ``names``, or raise naming the missing ones."""
+    missing = [n for n in names if n not in run.data.metrics]
+    if missing:
+        raise ValueError(
+            f"MLflow run {run_name!r} is missing required metric(s): "
+            f"{', '.join(missing)}"
+        )
+    return {n: float(run.data.metrics[n]) for n in names}
+
+
 def extract_calibration(
     tracking_uri: str,
     experiment_name: str = EXPERIMENT_NAME,
 ) -> dict[str, dict[str, Any]]:
-    """Extract latest ``calibration_stage1`` and ``calibration_stage2`` run metrics."""
+    """Extract the latest ``calibration_stage1``/``calibration_stage2`` runs.
+
+    The plain ``brier_*``/``ece_*`` metrics are returned raw under
+    ``mlflow_metrics`` for traceability only: in the original runs they mix a
+    holdout-slice score with an all-validation score, so they are never shown
+    as-is. If a run also logged ``*_holdout`` metrics plus the
+    ``holdout_base_rate``/``holdout_rows`` params they are returned under
+    ``holdout``; otherwise ``holdout`` is ``None`` and the caller must
+    recompute the holdout values from the validation data.
+    """
     client = mlflow.tracking.MlflowClient(tracking_uri=tracking_uri)
     exp = client.get_experiment_by_name(experiment_name)
     if exp is None:
@@ -152,19 +183,164 @@ def extract_calibration(
                 f"MLflow run {run_name!r} not found in {experiment_name!r}. "
                 f"{_MISSING_HINTS['mlflow']}"
             )
-        m = match.data.metrics
+        mlflow_metrics = _required_metrics(match, _IN_SAMPLE_METRICS, run_name)
+
+        holdout_names = [_HOLDOUT_METRICS[k] for k in _IN_SAMPLE_METRICS]
+        present = [n for n in holdout_names if n in match.data.metrics]
+        holdout = None
+        if present:
+            holdout_metrics = _required_metrics(match, holdout_names, run_name)
+            missing_params = [
+                p for p in ("holdout_base_rate", "holdout_rows") if p not in match.data.params
+            ]
+            if missing_params:
+                raise ValueError(
+                    f"MLflow run {run_name!r} has holdout metrics but is missing "
+                    f"param(s): {', '.join(missing_params)}"
+                )
+            holdout = {
+                key: holdout_metrics[_HOLDOUT_METRICS[key]]
+                for key in _IN_SAMPLE_METRICS
+            }
+            holdout["base_rate"] = float(match.data.params["holdout_base_rate"])
+            holdout["n_rows"] = int(float(match.data.params["holdout_rows"]))
+            holdout["slice_label"] = _SLICE_LABEL
+
         p = match.data.params
         out[stage] = {
             "stage": int(stage),
             "method": str(p.get("method", "unknown")),
             "n_valid": int(float(p["n_valid"])) if "n_valid" in p else None,
-            "brier_before": float(m["brier_before"]),
-            "brier_after": float(m["brier_after"]),
-            "ece_before": float(m["ece_before"]),
-            "ece_after": float(m["ece_after"]),
-            "slice_label": "later holdout slice of the validation part",
+            "mlflow_metrics": mlflow_metrics,
+            "holdout": holdout,
         }
     return out
+
+
+def holdout_metrics(y_true, raw_prob, method):
+    """Holdout-slice Brier/ECE for ``method`` plus the uncalibrated baseline.
+
+    Uses exactly the ``select_calibration`` procedure: the calibrator is fit
+    on the earliest 70% of the (time-sorted) rows and every score is measured
+    on the latest 30%. ``method`` must be one of the reported methods.
+    """
+    from src.scoring import select_calibration
+
+    y = np.asarray(y_true)
+    p = np.asarray(raw_prob, dtype=float)
+    _chosen, report = select_calibration(y, p)
+    if method not in report:
+        raise ValueError(
+            f"calibration method {method!r} has no holdout score; "
+            f"available: {sorted(k for k in report if k != 'chosen')}"
+        )
+    cut = int(len(y) * 0.7)
+    y_late = y[cut:]
+    return {
+        "brier_before": report["uncalibrated"]["brier"],
+        "ece_before": report["uncalibrated"]["ece"],
+        "brier_after": report[method]["brier"],
+        "ece_after": report[method]["ece"],
+        "base_rate": float(np.mean(y_late)),
+        "n_rows": int(len(y_late)),
+        "slice_label": _SLICE_LABEL,
+    }
+
+
+def _load_validation(features_path: Path) -> pd.DataFrame:
+    """Return the validation part of the features table, sorted by purchase time."""
+    from src.config import STAGE2_FEATURES
+    from src.split import time_split
+
+    wanted = set(STAGE2_FEATURES) | {"order_id", "order_purchase_timestamp", "late"}
+    df = pd.read_csv(Path(features_path), usecols=lambda c: c in wanted)
+    missing = sorted(wanted - set(df.columns))
+    if missing:
+        raise ValueError(
+            f"features table {features_path} is missing column(s) needed for "
+            f"holdout calibration: {', '.join(missing)}"
+        )
+    _train, valid, _test = time_split(df)
+    return valid.sort_values("order_purchase_timestamp")
+
+
+def _stage_probabilities(valid, stage, models_dir):
+    """Return ``(raw, calibrated)`` probabilities for the validation rows."""
+    import joblib
+
+    from src.train import features_for_stage
+
+    calibrated = joblib.load(Path(models_dir) / f"stage{stage}_calibrated.joblib")
+    features = features_for_stage(stage)
+    X = valid[features]
+    raw = calibrated.pipeline.predict_proba(X)[:, 1]
+    cal = calibrated.predict_proba(X)[:, 1]
+    return raw, cal
+
+
+def in_sample_metrics(y_true, raw_prob, cal_prob):
+    """Brier/ECE on all of ``y_true`` for raw and deployed-calibrated probs.
+
+    This is in-sample: the deployed calibrator was fit on the same validation
+    rows, so these numbers are optimistic by construction.
+    """
+    from src.scoring import brier, expected_calibration_error
+
+    y = np.asarray(y_true)
+    raw = np.asarray(raw_prob, dtype=float)
+    cal = np.asarray(cal_prob, dtype=float)
+    return {
+        "brier_before": brier(y, raw),
+        "ece_before": expected_calibration_error(y, raw),
+        "brier_after": brier(y, cal),
+        "ece_after": expected_calibration_error(y, cal),
+        "base_rate": float(np.mean(y)),
+        "label": "in-sample on all validation",
+    }
+
+
+def resolve_calibration(
+    calibration: dict[str, dict[str, Any]],
+    features_path: Path,
+    models_dir=None,
+) -> dict[str, dict[str, Any]]:
+    """Attach holdout headline values and in-sample reference values.
+
+    The headline is the later holdout slice of the validation part: MLflow
+    ``*_holdout`` metrics are used when present, otherwise the values are
+    recomputed with the ``select_calibration`` procedure (earliest 70% of
+    validation to fit, latest 30% to measure). The in-sample block is always
+    recomputed on all of validation with the saved models; the test part is
+    never touched. Because the models are needed either way, a missing or
+    incomplete features table raises a clear error.
+    """
+    from src.train import MODELS_DIR
+
+    models_dir = Path(models_dir) if models_dir is not None else MODELS_DIR
+    valid = _load_validation(features_path)
+    y = valid["late"].to_numpy()
+    resolved: dict[str, dict[str, Any]] = {}
+    for stage, meta in calibration.items():
+        raw, cal_prob = _stage_probabilities(valid, int(stage), models_dir)
+        holdout = meta.get("holdout")
+        source = "mlflow"
+        if holdout is None:
+            holdout = holdout_metrics(y, raw, meta["method"])
+            source = "recomputed on validation data"
+        resolved[stage] = {
+            "stage": meta["stage"],
+            "method": meta["method"],
+            "brier_before": float(holdout["brier_before"]),
+            "ece_before": float(holdout["ece_before"]),
+            "brier_after": float(holdout["brier_after"]),
+            "ece_after": float(holdout["ece_after"]),
+            "base_rate": float(holdout["base_rate"]),
+            "n_rows": int(holdout["n_rows"]),
+            "slice_label": str(holdout["slice_label"]),
+            "source": source,
+            "in_sample": in_sample_metrics(y, raw, cal_prob),
+        }
+    return resolved
 
 
 def _period_entry(df: pd.DataFrame) -> dict[str, Any]:
@@ -280,6 +456,7 @@ def build_summary(
     features_path: Path = FEATURES_PATH,
     mlflow_dir: Path = MLFLOW_DIR,
     experiment_name: str = EXPERIMENT_NAME,
+    models_dir=None,
 ) -> dict[str, Any]:
     """Assemble the complete model summary dictionary without scoring test."""
     results_file = _require_file(Path(results_path), "results")
@@ -289,7 +466,11 @@ def build_summary(
 
     results = json.loads(results_file.read_text(encoding="utf-8"))
     thresholds = json.loads(thresholds_file.read_text(encoding="utf-8"))
-    calibration = extract_calibration(tracking_uri, experiment_name=experiment_name)
+    calibration = resolve_calibration(
+        extract_calibration(tracking_uri, experiment_name=experiment_name),
+        features_file,
+        models_dir=models_dir,
+    )
 
     features_df = pd.read_csv(
         features_file,
