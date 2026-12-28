@@ -113,7 +113,11 @@ def test_form_options_and_city_filtering_follow_meta():
     with patch.object(api_client, "get_meta", return_value=meta):
         at = AppTest.from_file(APP_PATH, default_timeout=10).run()
         assert not at.exception
-        assert at.selectbox(key="score_seller_state").options == ["RJ", "SP"]
+        # Options display full state names; the underlying values stay codes.
+        assert at.selectbox(key="score_seller_state").options == [
+            "Rio de Janeiro (RJ)",
+            "Sao Paulo (SP)",
+        ]
         assert at.selectbox(key="score_category").options == [
             "Not specified",
             "bed_bath_table",
@@ -141,6 +145,21 @@ def test_form_options_and_city_filtering_follow_meta():
             "Niteroi",
             "Rio De Janeiro",
         ]
+
+
+def test_state_select_keeps_code_value_with_name_format():
+    st.cache_data.clear()
+    with patch.object(api_client, "get_meta", return_value=_stub_meta()):
+        at = AppTest.from_file(APP_PATH, default_timeout=10).run()
+        assert not at.exception
+        # Options display full state names sorted by name; values stay codes.
+        assert at.selectbox(key="score_seller_state").options == [
+            "Rio de Janeiro (RJ)",
+            "Sao Paulo (SP)",
+        ]
+        at.selectbox(key="score_seller_state").set_value("SP").run()
+        # Session state and payloads keep the two-letter code, not the label.
+        assert at.session_state["score_seller_state"] == "SP"
 
 
 def test_unreachable_api_shows_start_command():

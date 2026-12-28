@@ -16,6 +16,7 @@ from app.examples import (
     load_sample_rows,
 )
 from app.ui.components import card, risk_chip, stat_card
+from app.ui.labels import state_label
 
 QUEUE_CAPTION = "Sample orders (hand-written), scored by the API"
 BAND_OPTIONS = ("All", "High", "Medium", "Low")
@@ -263,14 +264,18 @@ def render_queue_table(rows: list[dict[str, Any]]) -> str:
     body_parts: list[str] = []
     for r in rows:
         order_html = html.escape(r["scenario"])
-        route_html = html.escape(r["route"])
+        route_title = html.escape(
+            f"{state_label(r.get('seller_state', ''))} to "
+            f"{state_label(r.get('customer_state', ''))}"
+        )
+        route_cell = f'<td title="{route_title}">{html.escape(r["route"])}</td>'
         cat_html = html.escape(r["category"])
         if not r.get("scored"):
             err_html = html.escape(r.get("error") or "Scoring failed.")
             body_parts.append(
                 "<tr>"
                 f"<td>{order_html}</td>"
-                f"<td>{route_html}</td>"
+                f"{route_cell}"
                 f"<td>{cat_html}</td>"
                 '<td colspan="4">'
                 f'<span class="dr-chip dr-chip-neutral">not scored</span> '
@@ -294,7 +299,7 @@ def render_queue_table(rows: list[dict[str, Any]]) -> str:
         body_parts.append(
             "<tr>"
             f"<td>{order_html}</td>"
-            f"<td>{route_html}</td>"
+            f"{route_cell}"
             f"<td>{cat_html}</td>"
             f"<td>{s1_cell}</td>"
             f"<td>{s2_cell}</td>"

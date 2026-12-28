@@ -23,6 +23,7 @@ from app.examples import (
     load_examples,
 )
 from app.ui.components import brand_bar, card, result_card
+from app.ui.labels import state_label, state_options
 from app.ui.model_tab import render_model_tab
 from app.ui.queue_tab import render_queue_tab
 from app.ui.theme import build_css, get_palette, initial_theme, next_theme
@@ -542,7 +543,7 @@ def _render_score_form(meta: dict[str, Any]) -> None:
     ranges = meta.get("ranges", {})
     categories = [NOT_SPECIFIED_OPTION] + list(meta.get("categories", []))
     payment_types = [NOT_SPECIFIED_OPTION] + list(meta.get("payment_types", []))
-    states = list(meta.get("states", []))
+    states = state_options(meta.get("states", []))
     submitted = bool(st.session_state.get("score_submitted", False))
 
     col_form, col_panel = st.columns([1.25, 1.0], gap="large")
@@ -645,6 +646,7 @@ def _render_score_form(meta: dict[str, Any]) -> None:
                 options=states,
                 index=None,
                 placeholder=SELECT_PLACEHOLDER,
+                format_func=state_label,
                 key=_widget_key("seller_state"),
             )
             seller_state_err_slot = st.empty()
@@ -668,6 +670,7 @@ def _render_score_form(meta: dict[str, Any]) -> None:
                 options=states,
                 index=None,
                 placeholder=SELECT_PLACEHOLDER,
+                format_func=state_label,
                 key=_widget_key("customer_state"),
             )
             customer_state_err_slot = st.empty()
