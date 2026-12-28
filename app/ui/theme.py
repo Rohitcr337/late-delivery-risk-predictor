@@ -213,6 +213,10 @@ p, li, span, label, div {{
 .st-key-top_bar .stButton {{
   display: flex;
   justify-content: flex-end;
+  width: 100%;
+}}
+.st-key-top_bar .st-key-theme_toggle {{
+  width: 100%;
 }}
 .st-key-top_bar button[kind="tertiary"] {{
   color: var(--dr-text) !important;
