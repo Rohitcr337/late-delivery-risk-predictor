@@ -33,6 +33,7 @@ FOOTER_TEXT = (
     "Predicted risk, not live tracking."
 )
 SELECT_PLACEHOLDER = "Select..."
+REQUIRED_CAPTION = "&#42; required"
 
 REQUIRED_STAGE1_FIELDS = (
     "est_days",
@@ -547,7 +548,7 @@ def _render_score_form(meta: dict[str, Any]) -> None:
     col_form, col_panel = st.columns([1.25, 1.0], gap="large")
     with col_form:
         _render_example_buttons()
-        st.caption("* required")
+        st.caption(REQUIRED_CAPTION)
         # --- Order ---
         st.markdown(
             '<div class="dr-group-title">Order</div>',

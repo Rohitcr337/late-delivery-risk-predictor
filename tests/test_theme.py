@@ -121,24 +121,17 @@ AUDIT_PAIRS = [
     ('[data-testid="stNumberInput"] input', "text", "surface", 4.5),
     ("::placeholder", "text_muted", "surface", 4.5),
     ("input:disabled", "text_muted", "surface_alt", 4.5),
-    ('[data-testid="stNumberInput"] button', "text", "surface_alt", 4.5),
-    ('[data-testid="stSelectbox"] [data-baseweb="select"] > div', "text", "surface", 4.5),
-    ('[data-baseweb="popover"]', "text", "surface", 4.5),
-    ('[data-baseweb="menu"]', "text", "surface", 4.5),
-    ('ul[role="listbox"]', "text", "surface", 4.5),
-    ('li[role="option"]', "text", "surface", 4.5),
-    ('li[role="option"]:hover', "text", "surface_alt", 4.5),
-    ('li[role="option"][aria-selected="true"]', "text", "surface_alt", 4.5),
-    ('button[kind="primary"]', "accent_text", "accent", 4.5),
-    ('button[kind="secondary"]', "text", "surface", 4.5),
-    ('button[kind="tertiary"]', "text_muted", "bg", 4.5),
+    ('[data-testid="stButton"] button[kind="primary"]', "accent_text", "accent", 4.5),
+    ('[data-testid="stButton"] button[kind="secondary"]', "text", "surface", 4.5),
+    ('[data-testid="stButton"] button[kind="tertiary"]', "text_muted", "bg", 4.5),
     ('.st-key-top_bar button[kind="tertiary"]', "text", "surface", 4.5),
-    ('button[data-baseweb="tab"]', "text_muted", "bg", 4.5),
-    ('button[data-baseweb="tab"][aria-selected="true"]', "text", "bg", 4.5),
+    ('[role="tab"]', "text_muted", "bg", 4.5),
+    ('[role="tab"][aria-selected="true"]', "text", "bg", 4.5),
     ('[data-testid="stToggle"] label', "text", "bg", 4.5),
     ('[data-testid="stAlert"]', "text", "surface", 4.5),
     ('[data-testid="stSpinner"]', "text_muted", "bg", 4.5),
     ('[role="tooltip"]', "text", "surface_alt", 4.5),
+    ('[data-testid="stTooltipContent"]', "text", "surface_alt", 4.5),
     ('[data-testid="stExpander"] details', "text", "surface", 4.5),
     (".dr-table th", "text_muted", "surface", 4.5),
     (".dr-table td", "text", "surface", 4.5),
@@ -149,6 +142,34 @@ AUDIT_PAIRS = [
     ("focus-visible", "accent", "surface", 3.0),
     ("focus-visible (on bg)", "accent", "bg", 3.0),
 ]
+
+
+# Selectors that failed the rendered-page audit: the rule must exist in
+# build_css output and use the palette token for the expected colour role.
+REAL_DOM_RULES = [
+    # (selector, css_var_fragment_that_must_appear_in_its_rule)
+    ('[data-testid="stSelectbox"] [role="group"]', "var(--dr-surface)"),
+    ('[data-testid="stSelectbox"] input[role="combobox"]', "var(--dr-text)"),
+    ('[role="listbox"]', "var(--dr-surface)"),
+    ('[role="option"]', "var(--dr-text)"),
+    ('[role="option"][aria-selected="true"]', "var(--dr-surface-alt)"),
+    ('[data-testid="stNumberInputContainer"]', "var(--dr-surface)"),
+    ('[data-testid="stNumberInput"] [data-testid="stNumberInputStepDown"]', "var(--dr-text)"),
+    ("[role=\"tab\"]", "var(--dr-text-muted)"),
+    ('[role="tab"][aria-selected="true"]', "var(--dr-text)"),
+    ('[data-testid="stTooltipContent"]', "var(--dr-surface-alt)"),
+    (".dr-card", "var(--dr-border)"),
+]
+
+
+def _rule_block(css: str, selector: str) -> str:
+    """Return the ``{...}`` body of the first rule whose selector list
+    contains ``selector``."""
+    idx = css.find(selector)
+    assert idx != -1, f"selector {selector!r} not found in CSS"
+    open_idx = css.find("{", idx)
+    close_idx = css.find("}", open_idx)
+    return css[open_idx : close_idx + 1]
 
 
 def test_css_audit_both_themes_and_palette_only_colors():
@@ -172,3 +193,24 @@ def test_css_audit_both_themes_and_palette_only_colors():
                 f"{name}: {selector} ({fg_key}={palette[fg_key]} on "
                 f"{bg_key}={palette[bg_key]}) ratio={ratio:.2f} < {min_ratio}"
             )
+
+
+def test_real_dom_selectors_have_palette_rules():
+    """Every selector that failed the rendered-page audit must have a rule
+    in build_css that uses the expected palette token."""
+    for name, palette in (("light", LIGHT), ("dark", DARK)):
+        css = build_css(palette)
+        for selector, token in REAL_DOM_RULES:
+            block = _rule_block(css, selector)
+            assert token in block, (
+                f"{name}: rule for {selector!r} does not use {token} "
+                f"(block: {block[:160]!r})"
+            )
+
+
+def test_card_border_uses_border_token_not_subtle():
+    for palette in (LIGHT, DARK):
+        css = build_css(palette)
+        block = _rule_block(css, ".dr-card {")
+        assert "var(--dr-border)" in block
+        assert "var(--dr-border-subtle)" not in block

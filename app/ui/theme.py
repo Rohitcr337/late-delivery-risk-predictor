@@ -264,7 +264,7 @@ p, li, span, label, div {{
 .dr-card {{
   background-color: var(--dr-surface);
   color: var(--dr-text);
-  border: 1px solid var(--dr-border-subtle);
+  border: 1px solid var(--dr-border);
   border-radius: 12px;
   padding: 20px;
   box-shadow: var(--dr-shadow);
@@ -273,7 +273,7 @@ p, li, span, label, div {{
 .dr-card-muted {{
   background-color: var(--dr-surface-alt);
   color: var(--dr-text);
-  border: 1px solid var(--dr-border-subtle);
+  border: 1px solid var(--dr-border);
   border-radius: 12px;
   padding: 16px 20px;
   margin-bottom: 16px;
@@ -501,7 +501,7 @@ p, li, span, label, div {{
 .dr-stat-card {{
   background-color: var(--dr-surface);
   color: var(--dr-text);
-  border: 1px solid var(--dr-border-subtle);
+  border: 1px solid var(--dr-border);
   border-radius: 12px;
   padding: 16px;
   box-shadow: var(--dr-shadow);
@@ -559,44 +559,29 @@ p, li, span, label, div {{
   fill: var(--dr-chart-axis) !important;
 }}
 
-/* Tabs */
-[data-baseweb="tab-list"] {{
-  gap: 8px !important;
-  background-color: transparent !important;
-  border-bottom: 1px solid var(--dr-border-subtle) !important;
-  margin-bottom: 16px !important;
+/* Tabs (react-aria) */
+[role="tablist"] {{
+  gap: 8px;
+  background-color: transparent;
+  border-bottom: 1px solid var(--dr-border-subtle);
+  margin-bottom: 16px;
 }}
-button[data-baseweb="tab"] {{
+[role="tab"] {{
   color: var(--dr-text-muted) !important;
   background-color: transparent !important;
   border: none !important;
   font-weight: 500 !important;
   font-size: 14px !important;
   padding: 8px 14px !important;
-  border-radius: 8px 8px 0 0 !important;
 }}
-button[data-baseweb="tab"] p,
-button[data-baseweb="tab"] span {{
-  color: var(--dr-text-muted) !important;
-}}
-button[data-baseweb="tab"]:hover,
-button[data-baseweb="tab"]:hover p,
-button[data-baseweb="tab"]:hover span {{
+[role="tab"]:hover {{
   color: var(--dr-text) !important;
   background-color: var(--dr-surface-alt) !important;
 }}
-button[data-baseweb="tab"][aria-selected="true"],
-button[data-baseweb="tab"][aria-selected="true"] p,
-button[data-baseweb="tab"][aria-selected="true"] span {{
+[role="tab"][aria-selected="true"] {{
   color: var(--dr-text) !important;
   font-weight: 600 !important;
-}}
-[data-baseweb="tab-highlight"] {{
-  background-color: var(--dr-accent) !important;
-  height: 2px !important;
-}}
-[data-baseweb="tab-border"] {{
-  background-color: transparent !important;
+  box-shadow: inset 0 -2px 0 var(--dr-accent);
 }}
 
 /* Input labels */
@@ -640,18 +625,34 @@ button[data-baseweb="tab"][aria-selected="true"] span {{
   border: 1px solid var(--dr-border) !important;
   border-radius: 8px !important;
 }}
-[data-testid="stNumberInput"] button {{
-  background-color: var(--dr-surface-alt) !important;
-  color: var(--dr-text) !important;
+/* Number input container and stepper buttons (react-aria) */
+[data-testid="stNumberInputContainer"] {{
+  background-color: var(--dr-surface) !important;
   border: 1px solid var(--dr-border) !important;
+  border-radius: 8px !important;
 }}
-[data-testid="stNumberInput"] button svg {{
+[data-testid="stNumberInput"] input {{
+  background-color: transparent !important;
+  border: none !important;
+}}
+[data-testid="stNumberInput"] [data-testid="stNumberInputStepDown"],
+[data-testid="stNumberInput"] [data-testid="stNumberInputStepUp"] {{
+  background-color: transparent !important;
+  color: var(--dr-text) !important;
+  border: none !important;
+}}
+[data-testid="stNumberInput"] [data-testid="stNumberInputStepDown"] svg,
+[data-testid="stNumberInput"] [data-testid="stNumberInputStepUp"] svg {{
   color: var(--dr-text) !important;
   fill: var(--dr-text) !important;
 }}
-[data-testid="stNumberInput"] button:hover {{
+[data-testid="stNumberInput"] [data-testid="stNumberInputStepDown"]:hover,
+[data-testid="stNumberInput"] [data-testid="stNumberInputStepUp"]:hover {{
   background-color: var(--dr-surface) !important;
-  border-color: var(--dr-accent) !important;
+}}
+[data-testid="stNumberInputContainer"] > div:has(> [data-testid="stNumberInputStepDown"]) {{
+  background-color: var(--dr-surface-alt) !important;
+  border-left: 1px solid var(--dr-border-subtle) !important;
 }}
 input:disabled,
 textarea:disabled,
@@ -665,56 +666,50 @@ button:disabled,
   cursor: not-allowed !important;
 }}
 
-/* Selectbox triggers and BaseWeb dropdown popovers (portals outside .stApp) */
-[data-testid="stSelectbox"] [data-baseweb="select"] > div,
-[data-testid="stMultiSelect"] [data-baseweb="select"] > div {{
+/* Selectbox trigger (react-aria combobox) */
+[data-testid="stSelectbox"] [role="group"] {{
   background-color: var(--dr-surface) !important;
   color: var(--dr-text) !important;
   border: 1px solid var(--dr-border) !important;
   border-radius: 8px !important;
   min-width: 0 !important;
 }}
-[data-testid="stSelectbox"] [data-baseweb="select"] > div > div:first-child {{
-  min-width: 0 !important;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
-  white-space: nowrap !important;
-}}
-[data-testid="stSelectbox"] [data-baseweb="select"] span,
-[data-testid="stSelectbox"] [data-baseweb="select"] div,
-[data-testid="stSelectbox"] [data-baseweb="select"] input,
-[data-testid="stSelectbox"] [data-baseweb="select"] svg {{
+[data-testid="stSelectbox"] input[role="combobox"] {{
   color: var(--dr-text) !important;
   -webkit-text-fill-color: var(--dr-text) !important;
-  fill: var(--dr-text) !important;
   caret-color: var(--dr-text) !important;
+  background-color: transparent !important;
+  font-size: 14px !important;
 }}
-[data-baseweb="popover"],
-[data-baseweb="popover"] > div,
-[data-baseweb="menu"],
-ul[role="listbox"] {{
+[data-testid="stSelectbox"] input[role="combobox"]::placeholder {{
+  color: var(--dr-text-muted) !important;
+  -webkit-text-fill-color: var(--dr-text-muted) !important;
+  opacity: 1 !important;
+}}
+[data-testid="stSelectbox"] button[aria-label="Open"],
+[data-testid="stSelectbox"] button[aria-label="Open"] svg {{
+  color: var(--dr-text) !important;
+  fill: var(--dr-text) !important;
+}}
+
+/* Dropdown listbox and options (portaled outside .stApp) */
+[role="listbox"] {{
   background-color: var(--dr-surface) !important;
   color: var(--dr-text) !important;
   border: 1px solid var(--dr-border) !important;
   border-radius: 8px !important;
-  min-width: 100% !important;
 }}
-[data-baseweb="popover"] span,
-[data-baseweb="popover"] div,
-[data-baseweb="menu"] span,
-ul[role="listbox"] span {{
-  color: var(--dr-text) !important;
-}}
-li[role="option"] {{
-  background-color: var(--dr-surface) !important;
+[role="option"] {{
+  background-color: transparent !important;
   color: var(--dr-text) !important;
   font-size: 14px !important;
   white-space: normal !important;
   overflow-wrap: anywhere !important;
 }}
-li[role="option"]:hover,
-li[role="option"][aria-selected="true"],
-li[role="option"][data-highlighted="true"] {{
+[role="option"]:hover,
+[role="option"][aria-selected="true"],
+[role="option"][data-focused="true"],
+[role="option"][data-hovered="true"] {{
   background-color: var(--dr-surface-alt) !important;
   color: var(--dr-text) !important;
 }}
@@ -723,7 +718,7 @@ li[role="option"][data-highlighted="true"] {{
 [data-testid="stButton"] button[kind="primary"] {{
   background-color: var(--dr-accent) !important;
   color: var(--dr-accent-text) !important;
-  border: 1px solid var(--dr-accent) !important;
+  border: 1px solid transparent !important;
   border-radius: 8px !important;
   font-weight: 600 !important;
   font-size: 14px !important;
@@ -800,12 +795,16 @@ li[role="option"][data-highlighted="true"] {{
 }}
 
 /* Tooltips and alerts */
-[data-baseweb="tooltip"],
-[data-baseweb="tooltip"] div,
-[role="tooltip"] {{
+[role="tooltip"],
+[data-testid="stTooltipContent"] {{
   background-color: var(--dr-surface-alt) !important;
   color: var(--dr-text) !important;
   border: 1px solid var(--dr-border) !important;
+}}
+[data-testid="stTooltipContent"] [data-testid="stMarkdownContainer"],
+[data-testid="stTooltipContent"] p,
+[data-testid="stTooltipContent"] span {{
+  color: var(--dr-text) !important;
 }}
 [data-testid="stAlert"] {{
   background-color: var(--dr-surface) !important;

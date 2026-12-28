@@ -362,7 +362,10 @@ def test_required_caption_and_no_silent_click_paths():
     ):
         at = AppTest.from_file(APP_PATH, default_timeout=10).run()
         captions = [c.value for c in at.caption]
-        assert "* required" in captions
+        assert "&#42; required" in captions
+        # The caption must not start a markdown list ("* required" would render
+        # as a bullet followed by the word "required").
+        assert not any(c.lstrip().startswith("* ") for c in captions)
 
         # Invalid click -> summary line next to button + first invalid field + per-field error
         at.button(key="score_submit").click().run()
