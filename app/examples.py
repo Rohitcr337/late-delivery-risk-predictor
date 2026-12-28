@@ -62,17 +62,17 @@ FLOAT_FIELDS = (
 EXAMPLE_SPECS: tuple[tuple[str, str, str], ...] = (
     (
         "tiny book, quick local delivery",
-        "Low-risk local order",
+        "Low-risk local",
         "PR to PR small book parcel with quick carrier handoff (low risk at both stages).",
     ),
     (
         "cross-state electronics, heavy box",
-        "Medium to High after handoff",
+        "Medium to High",
         "SP to RJ heavy electronics box; Medium at purchase, High after slow handoff.",
     ),
     (
         "heavy appliance, long distance south",
-        "Long-distance order",
+        "Long distance",
         "SP to RS heavy appliance shipment with a longer estimated delivery window.",
     ),
 )

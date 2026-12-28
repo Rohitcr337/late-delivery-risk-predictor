@@ -24,6 +24,8 @@ def test_load_examples_returns_three_typed_orders():
         assert ex.values["payment_type"]
         assert ex.values["carrier_days"] is not None
         assert ex.values["approve_hours"] is not None
+        # Button labels must stay short enough to avoid truncation.
+        assert len(ex.label) <= 22
 
 
 def test_load_examples_missing_or_short_file_returns_empty(tmp_path: Path):
