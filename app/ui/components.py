@@ -3,6 +3,8 @@
 import html
 from typing import Iterable
 
+from src.config import APP_NAME, APP_TAGLINE
+
 _RISK_ICONS = {
     "Low": (
         '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true">'
@@ -71,12 +73,16 @@ def logo_svg() -> str:
     )
 
 
-def brand_bar(name: str = "Delay Risk Scorer") -> str:
-    """Return the top-left brand mark and text."""
+def brand_bar(name: str = APP_NAME, tagline: str = APP_TAGLINE) -> str:
+    """Return the top-left brand mark, name and muted tagline."""
+    label = html.escape(f"{name}: {tagline}")
     return (
-        '<div class="dr-brand">'
+        f'<div class="dr-brand" role="img" aria-label="{label}">'
         f"{logo_svg()}"
+        '<span class="dr-brand-texts" aria-hidden="true">'
         f'<span class="dr-brand-text">{html.escape(str(name))}</span>'
+        f'<span class="dr-brand-tag">{html.escape(str(tagline))}</span>'
+        "</span>"
         "</div>"
     )
 

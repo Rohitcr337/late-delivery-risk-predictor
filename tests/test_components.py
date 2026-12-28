@@ -17,7 +17,8 @@ def test_logo_and_brand_bar():
     assert "<svg" in svg
     assert "</svg>" in svg
     bar = brand_bar()
-    assert "Delay Risk Scorer" in bar
+    assert "ETA Guard" in bar
+    assert "Two-stage delivery delay risk scoring" in bar
     assert "<svg" in bar
 
 

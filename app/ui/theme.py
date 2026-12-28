@@ -257,7 +257,19 @@ p, li, span, label, div {{
   font-weight: 650;
   letter-spacing: -0.015em;
   color: var(--dr-text);
-  line-height: 1;
+  line-height: 1.1;
+}}
+.dr-brand-texts {{
+  display: inline-flex;
+  flex-direction: column;
+  line-height: 1.15;
+}}
+.dr-brand-tag {{
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--dr-text-muted);
+  letter-spacing: 0;
+  white-space: nowrap;
 }}
 
 /* Cards and containers */
@@ -858,6 +870,9 @@ textarea:focus-visible,
   }}
   .dr-prob-value {{
     font-size: 26px;
+  }}
+  .dr-brand-tag {{
+    display: none;
   }}
 }}
 </style>

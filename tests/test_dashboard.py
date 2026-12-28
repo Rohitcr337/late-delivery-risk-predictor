@@ -76,7 +76,7 @@ def test_app_shell_renders_tabs_and_footer():
     tab_labels = [t.label for t in at.tabs]
     assert tab_labels == ["Score", "Queue", "Model"]
     all_md = " ".join(m.value for m in at.markdown)
-    assert "Delay Risk Scorer" in all_md
+    assert "ETA Guard" in all_md
     assert "Model trained offline on the Olist public dataset." in all_md
     assert "Predicted risk, not live tracking." in all_md
 

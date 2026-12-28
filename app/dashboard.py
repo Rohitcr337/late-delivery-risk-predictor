@@ -1,4 +1,4 @@
-"""Streamlit operations dashboard for the Two-Stage Delivery Delay Risk Scorer."""
+"""Streamlit operations dashboard for ETA Guard, the two-stage delivery delay risk scorer."""
 
 import html
 import math
@@ -27,8 +27,10 @@ from app.ui.labels import state_label, state_options
 from app.ui.model_tab import render_model_tab
 from app.ui.queue_tab import render_queue_tab
 from app.ui.theme import build_css, get_palette, initial_theme, next_theme
+from src.config import APP_NAME
 
 APP_TITLE = "Two-Stage Delivery Delay Risk Scoring System"
+PAGE_TITLE = f"{APP_NAME} | {APP_TITLE}"
 FOOTER_TEXT = (
     "Model trained offline on the Olist public dataset. "
     "Predicted risk, not live tracking."
@@ -910,7 +912,7 @@ def _render_model_tab(palette: dict[str, Any]) -> None:
 
 def main() -> None:
     st.set_page_config(
-        page_title=APP_TITLE,
+        page_title=PAGE_TITLE,
         layout="wide",
         initial_sidebar_state="collapsed",
     )

@@ -132,6 +132,8 @@ API_NOTE = (
     "Predicted risk from order details, not live tracking. "
     "The cost figures behind the risk bands are assumptions."
 )
+APP_NAME = "ETA Guard"
+APP_TAGLINE = "Two-stage delivery delay risk scoring"
 
 # Geography-only ablation inputs.
 GEOLOGY_FEATURES = [
