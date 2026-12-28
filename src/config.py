@@ -108,6 +108,14 @@ MIN_MONTH_ROWS = 500
 # Rows sampled from the validation part for SHAP explanations.
 EXPLAIN_SAMPLE_ROWS = 2000
 
+# Feature drift (PSI): quantile bins for numeric features, watch/shift
+# thresholds, proportion floor and the minimum rows per monthly comparison.
+PSI_BINS = 10
+PSI_WATCH = 0.10
+PSI_SHIFT = 0.25
+PSI_EPSILON = 1e-4
+MIN_DRIFT_ROWS = 500
+
 # Calibration: candidate methods and number of reliability bins.
 CALIBRATION_METHODS = ("isotonic", "sigmoid")
 RELIABILITY_BINS = 10
